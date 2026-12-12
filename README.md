@@ -257,7 +257,8 @@ O projeto possui uma base funcional em produção (API REST em Spring Boot com O
 | **Tratamento global de erros** | `ErrorInterceptor` + `GlobalErrorHandler` + `SKIP_ERROR_TOAST` | ✅ Implementado | Tratamento centralizado de `401` (logout/redirect), `403`, `429`, `5xx` e rede (`0`) com supressão opcional em polling |
 | **Qualidade, Testes e CI** | **Prettier** + **Karma/Jasmine** + **GitHub Actions** | ✅ Implementado | `.prettierrc`, specs unitários (`error.interceptor.spec.ts`, `ia.service.spec.ts`, `custom-validators.spec.ts`) e workflow `.github/workflows/ci.yml` |
 | **Acessibilidade (a11y)** | Atributos **ARIA** | ✅ Implementado | `aria-label`, `aria-current="page"`, `aria-hidden="true"` e `aria-live="polite"` nos menus, notificações e feedback de IA |
-| **Evolução Futura** | NgRx SignalStore, Playwright/Cypress E2E, i18n/PWA, Angular 17/18+ | 🗺️ Roadmap | Gerenciamento de estado centralizado, testes E2E e migração para Standalone Components / Signals |
+| **PWA (Progressive Web App)** | `@angular/service-worker` + `manifest.webmanifest` + `SwUpdate` | ✅ Implementado | App instalável (`standalone`), cache do app shell/assets via `ngsw-config.json`, ícones `72x72`–`512x512`, detecção de atualização e banner offline (`PwaService`) |
+| **Evolução Futura** | NgRx SignalStore, Playwright/Cypress E2E, i18n, Angular 17/18+ | 🗺️ Roadmap | Gerenciamento de estado centralizado, internacionalização, testes E2E e migração para Standalone Components / Signals |
 
 ---
 
@@ -276,6 +277,7 @@ O projeto possui uma base funcional em produção (API REST em Spring Boot com O
 | **@angular/core** | ~13.1.0 | Núcleo do Angular: decoradores, injeção de dependência, ciclo de vida dos componentes |
 | **@angular/common** | ~13.1.0 | Diretivas comuns (`*ngIf`, `*ngFor`), pipes e `HttpClient` |
 | **@angular/router** | ~13.1.0 | Roteamento SPA com lazy loading dos módulos Admin e Usuário |
+| **@angular/service-worker** | ~13.1.0 | Suporte a PWA (Progressive Web App): Service Worker (`ngsw-worker.js`), cache offline de assets e detecção de novas versões (`SwUpdate`) |
 | **@angular/forms** | ~13.1.0 | Formulários reativos e baseados em template |
 | **@angular/animations** | ~13.1.0 | Animações de interface |
 | **@angular/platform-browser** | ~13.1.0 | Integração com o DOM do navegador |
@@ -851,6 +853,8 @@ src/app/
 │   ├── alert-modal.service.ts
 │   ├── dashboard-state.service.ts
 │   ├── dashboard-dialog.service.ts
+│   ├── pwa.service.ts             # Atualizações do Service Worker e status online/offline
+│   ├── pwa.service.spec.ts
 │   └── reordenacao.service.ts
 ├── config/
 │   ├── global-error.handler.ts    # ErrorHandler global do Angular
@@ -1037,6 +1041,9 @@ Obtenha sua chave em: https://console.anthropic.com
 | `custom-validators.ts` | Front-end | Validador `naoApenasEspacosValidator` para formulários reativos |
 | `error.interceptor.spec.ts`, `ia.service.spec.ts`, `custom-validators.spec.ts` | Front-end (Testes) | Suíte de testes unitários Karma/Jasmine |
 | `.prettierrc` & `.github/workflows/ci.yml` | Front-end (Qualidade/CI) | Padronização de código e pipeline CI com build de produção e `ChromeHeadless` |
+| `src/manifest.webmanifest` & `ngsw-config.json` | Front-end (PWA) | Manifesto Web App (`TaskFlow`, modo `standalone`) e configuração de cache do Service Worker |
+| `src/assets/icons/icon-*.png` (`72x72` a `512x512`) | Front-end (PWA) | Conjunto de ícones PWA (`any` e `maskable`) gerados no tema visual da aplicação |
+| `pwa.service.ts` & `pwa.service.spec.ts` | Front-end (PWA) | Gerenciamento de atualizações (`SwUpdate`) e estado `online`/`offline` com testes unitários |
 
 ### Arquivos modificados
 
@@ -1055,7 +1062,10 @@ Obtenha sua chave em: https://console.anthropic.com
 | `AdminController.java` & `UserController.java` | Uso de DTOs de request validados com `@Valid` e anotações OpenAPI (`@Tag`, `@Operation`) |
 | `TarefaController.java` & `TarefaService.java` | Novo endpoint paginado `GET /tarefas/paginadas` (`Page<TarefaDTO>`); histórico e equipe alocada no fluxo de IA |
 | `DepartamentoService.java` | Cache em memória com `@Cacheable` e `@CacheEvict`/`@Caching` nas mutações |
-| `app.module.ts` | Registro de `ErrorInterceptor` e `GlobalErrorHandler` |
+| `app.module.ts` | Registro de `ErrorInterceptor`, `GlobalErrorHandler` e `ServiceWorkerModule` (`ngsw-worker.js` em produção) |
+| `app.component.ts` | Inicialização do `PwaService` e banner acessível de modo offline |
+| `angular.json` & `package.json` | Adicionado `@angular/service-worker`, `src/manifest.webmanifest` nos assets e `serviceWorker: true` / `ngswConfigPath` no build de produção |
+| `src/index.html` | Meta tags PWA (`theme-color`, `apple-mobile-web-app-capable`), `<link rel="manifest">`, `apple-touch-icon` e `<noscript>` |
 | `admin.service.ts` | Uso de `SKIP_ERROR_TOAST` e `SKIP_LOADING` via `silentContext` nas requisições de polling |
 | `ia.service.ts` | `gerarDescricao()` e `sugerirPrazo()` enviam o departamento selecionado e tratam os novos campos da resposta |
 | `usuario.service.ts` | Chama `/mensagem` ou `/mensagem/ia` conforme o botão escolhido |
