@@ -1,4 +1,4 @@
-name: Back-end CI
+name: Microservices CI
 
 on:
   push:
@@ -24,8 +24,8 @@ jobs:
           java-version: ${{ matrix.java-version }}
           cache: 'maven'
 
-      - name: Run tests and JaCoCo coverage report
+      - name: Run tests across all microservices and JaCoCo report
         run: mvn -B test
 
-      - name: Package JAR
+      - name: Package all microservices
         run: mvn -B package -DskipTests

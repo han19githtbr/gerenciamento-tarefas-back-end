@@ -1,0 +1,64 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: ms-gateway
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: https://accounts.google.com
+          jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
+  cloud:
+    gateway:
+      routes:
+        - id: ms-departamento
+          uri: ${MS_DEPARTAMENTO_URL:http://localhost:8083}
+          predicates:
+            - Path=/departamentos/**
+
+        - id: ms-usuario-pessoas
+          uri: ${MS_USUARIO_URL:http://localhost:8082}
+          predicates:
+            - Path=/pessoas/**,/usuario/minhas-tarefas
+
+        - id: ms-notificacao
+          uri: ${MS_NOTIFICACAO_URL:http://localhost:8084}
+          predicates:
+            - Path=/notificacoes/**,/usuario/notificacao/**,/usuario/tarefa/*/notificar-conclusao
+
+        - id: ms-tarefas
+          uri: ${MS_TAREFAS_URL:http://localhost:8081}
+          predicates:
+            - Path=/tarefas/**,/ia/**,/admin/tarefa/**,/admin/tarefas/**,/admin/mensagem/**,/usuario/tarefa/**,/usuario/iniciar-tarefa/**,/usuario/mensagem/**
+
+ms:
+  tarefas:
+    url: ${MS_TAREFAS_URL:http://localhost:8081}
+  usuario:
+    url: ${MS_USUARIO_URL:http://localhost:8082}
+  departamento:
+    url: ${MS_DEPARTAMENTO_URL:http://localhost:8083}
+  notificacao:
+    url: ${MS_NOTIFICACAO_URL:http://localhost:8084}
+
+admin:
+  email: ${ADMIN_EMAIL:}
+
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
+
+rate-limit:
+  ia:
+    enabled: ${RATE_LIMIT_IA_ENABLED:true}
+    requests-per-minute: ${RATE_LIMIT_IA_RPM:20}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,gateway
+  endpoint:
+    health:
+      show-details: when_authorized

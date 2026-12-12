@@ -1,0 +1,7 @@
+org.springframework.boot.env.EnvironmentPostProcessor=\
+com.desafio.common.config.DatabaseUrlEnvironmentPostProcessor
+org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
+com.desafio.common.config.SwaggerConfig,\
+com.desafio.common.security.MicroserviceSecurityConfig,\
+com.desafio.common.web.CorrelationIdFilter,\
+com.desafio.common.web.GlobalExceptionHandler

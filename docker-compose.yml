@@ -1,0 +1,202 @@
+version: "3.9"
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: gt-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db-tarefas:
+    image: postgres:15
+    container_name: gt-db-tarefas
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: db_tarefas
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - pg_tarefas_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d db_tarefas"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  db-usuario:
+    image: postgres:15
+    container_name: gt-db-usuario
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_DB: db_usuario
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - pg_usuario_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d db_usuario"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  db-departamento:
+    image: postgres:15
+    container_name: gt-db-departamento
+    ports:
+      - "5435:5432"
+    environment:
+      POSTGRES_DB: db_departamento
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - pg_departamento_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d db_departamento"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  db-notificacao:
+    image: postgres:15
+    container_name: gt-db-notificacao
+    ports:
+      - "5436:5432"
+    environment:
+      POSTGRES_DB: db_notificacao
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - pg_notificacao_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d db_notificacao"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  ms-departamento:
+    build:
+      context: .
+      dockerfile: ms-departamento/Dockerfile
+    container_name: gt-ms-departamento
+    ports:
+      - "8083:8083"
+    environment:
+      PORT: 8083
+      JDBC_DATABASE_URL: jdbc:postgresql://db-departamento:5432/db_departamento
+      DB_USER: postgres
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      RABBITMQ_HOST: rabbitmq
+      MS_USUARIO_URL: http://ms-usuario:8082
+      MS_TAREFAS_URL: http://ms-tarefas:8081
+    depends_on:
+      db-departamento:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  ms-usuario:
+    build:
+      context: .
+      dockerfile: ms-usuario/Dockerfile
+    container_name: gt-ms-usuario
+    ports:
+      - "8082:8082"
+    environment:
+      PORT: 8082
+      JDBC_DATABASE_URL: jdbc:postgresql://db-usuario:5432/db_usuario
+      DB_USER: postgres
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      RABBITMQ_HOST: rabbitmq
+      MS_DEPARTAMENTO_URL: http://ms-departamento:8083
+      MS_TAREFAS_URL: http://ms-tarefas:8081
+    depends_on:
+      db-usuario:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  ms-tarefas:
+    build:
+      context: .
+      dockerfile: ms-tarefas/Dockerfile
+    container_name: gt-ms-tarefas
+    ports:
+      - "8081:8081"
+    environment:
+      PORT: 8081
+      JDBC_DATABASE_URL: jdbc:postgresql://db-tarefas:5432/db_tarefas
+      DB_USER: postgres
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      RABBITMQ_HOST: rabbitmq
+      MS_DEPARTAMENTO_URL: http://ms-departamento:8083
+      MS_USUARIO_URL: http://ms-usuario:8082
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-5}
+    depends_on:
+      db-tarefas:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  ms-notificacao:
+    build:
+      context: .
+      dockerfile: ms-notificacao/Dockerfile
+    container_name: gt-ms-notificacao
+    ports:
+      - "8084:8084"
+    environment:
+      PORT: 8084
+      JDBC_DATABASE_URL: jdbc:postgresql://db-notificacao:5432/db_notificacao
+      DB_USER: postgres
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      RABBITMQ_HOST: rabbitmq
+      MS_TAREFAS_URL: http://ms-tarefas:8081
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    depends_on:
+      db-notificacao:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  ms-gateway:
+    build:
+      context: .
+      dockerfile: ms-gateway/Dockerfile
+    container_name: gt-ms-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: 8080
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:4200}
+      RATE_LIMIT_IA_ENABLED: ${RATE_LIMIT_IA_ENABLED:-true}
+      RATE_LIMIT_IA_RPM: ${RATE_LIMIT_IA_RPM:-20}
+      MS_TAREFAS_URL: http://ms-tarefas:8081
+      MS_USUARIO_URL: http://ms-usuario:8082
+      MS_DEPARTAMENTO_URL: http://ms-departamento:8083
+      MS_NOTIFICACAO_URL: http://ms-notificacao:8084
+    depends_on:
+      - ms-tarefas
+      - ms-usuario
+      - ms-departamento
+      - ms-notificacao
+
+volumes:
+  pg_tarefas_data:
+  pg_usuario_data:
+  pg_departamento_data:
+  pg_notificacao_data:
