@@ -23,14 +23,17 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         String configuredUrl = environment.getProperty("spring.datasource.url");
-        if (isConcreteJdbcUrl(configuredUrl)) {
+        String externalDatabaseUrl = firstNonBlank(
+                environment.getProperty("JDBC_DATABASE_URL"),
+                environment.getProperty("DATABASE_URL"));
+        if (isConcreteJdbcUrl(configuredUrl)
+                && !(isLocalJdbcUrl(configuredUrl) && externalDatabaseUrl != null)) {
             return;
         }
 
         String rawUrl = firstNonBlank(
-                configuredUrl,
-                environment.getProperty("JDBC_DATABASE_URL"),
-                environment.getProperty("DATABASE_URL"));
+                externalDatabaseUrl,
+                configuredUrl);
 
         if (rawUrl == null || rawUrl.isBlank() || isUnresolvedPlaceholder(rawUrl)) {
             return;
@@ -88,10 +91,13 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
             String username = colonIdx >= 0 ? userInfo.substring(0, colonIdx) : userInfo;
             String password = colonIdx >= 0 ? userInfo.substring(colonIdx + 1) : "";
 
-            if (isMissing(environment.getProperty("spring.datasource.username"))) {
+            if (isMissing(environment.getProperty("DB_USER"))
+                    && isMissing(environment.getProperty("SPRING_DATASOURCE_USERNAME"))) {
                 props.put("spring.datasource.username", URLDecoder.decode(username, StandardCharsets.UTF_8));
             }
-            if (colonIdx >= 0 && isMissing(environment.getProperty("spring.datasource.password"))) {
+            if (colonIdx >= 0
+                    && isMissing(environment.getProperty("DB_PASSWORD"))
+                    && isMissing(environment.getProperty("SPRING_DATASOURCE_PASSWORD"))) {
                 props.put("spring.datasource.password", URLDecoder.decode(password, StandardCharsets.UTF_8));
             }
         }
@@ -101,6 +107,16 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
 
     private boolean isConcreteJdbcUrl(String url) {
         return url != null && url.startsWith("jdbc:") && !isUnresolvedPlaceholder(url);
+    }
+
+    private boolean isLocalJdbcUrl(String url) {
+        String prefix = "jdbc:postgresql://";
+        if (url == null || !url.startsWith(prefix)) {
+            return false;
+        }
+
+        String authority = url.substring(prefix.length()).split("[/:?]", 2)[0];
+        return "localhost".equalsIgnoreCase(authority) || "127.0.0.1".equals(authority);
     }
 
     private boolean isUnresolvedPlaceholder(String value) {
