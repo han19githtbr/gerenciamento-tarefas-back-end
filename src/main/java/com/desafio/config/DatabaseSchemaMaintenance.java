@@ -1,7 +1,7 @@
 package com.desafio.config;
 
-import javax.annotation.PostConstruct;
-
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -15,7 +15,7 @@ public class DatabaseSchemaMaintenance {
 
     private final JdbcTemplate jdbcTemplate;
 
-    @PostConstruct
+    @EventListener(ApplicationReadyEvent.class)
     public void ajustarSchemaLegado() {
         try {
             jdbcTemplate.execute("ALTER TABLE tarefa ALTER COLUMN id_pessoa DROP NOT NULL");

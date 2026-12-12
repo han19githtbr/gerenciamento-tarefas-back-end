@@ -21,11 +21,19 @@ import com.desafio.repository.MensagemRepository;
 import com.desafio.service.DepartamentoService;
 import com.desafio.service.PessoaService;
 import com.desafio.service.TarefaService;
+import com.desafio.view.request.EditarTarefaAdminRequest;
+import com.desafio.view.request.ProrrogarTarefaRequest;
+import com.desafio.view.request.ResponderMensagemAdminRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 import lombok.RequiredArgsConstructor;
 
+import javax.validation.Valid;
+
 @RestController
 @RequestMapping("/admin")
+@Tag(name = "Administração", description = "Endpoints exclusivos do perfil ROLE_ADMIN")
 @PreAuthorize("hasRole('ADMIN')")
 @RequiredArgsConstructor
 public class AdminController {
@@ -38,18 +46,14 @@ public class AdminController {
 
     private final MensagemRepository mensagemRepository; // ← ADICIONAR
 
-    // Endpoint existente — sem alteração
     @PutMapping("/mensagem/{mensagemId}/responder")
+    @Operation(summary = "Responder mensagem de colaborador")
     public ResponseEntity<?> responderMensagem(
             @PathVariable Long mensagemId,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody ResponderMensagemAdminRequest body,
             Authentication auth) {
         String adminEmail = auth.getName();
-        String resposta = body.get("resposta");
-        if (resposta == null || resposta.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("erro", "O campo 'resposta' é obrigatório."));
-        }
-        Object resultado = tarefaService.responderMensagem(mensagemId, adminEmail, resposta);
+        Object resultado = tarefaService.responderMensagem(mensagemId, adminEmail, body.getResposta());
         return ResponseEntity.ok(resultado);
     }
 
@@ -100,38 +104,21 @@ public class AdminController {
     }
 
     @PutMapping("/tarefa/{tarefaId}/prorrogar")
+    @Operation(summary = "Prorrogar prazo de tarefa")
     public ResponseEntity<?> prorrogarTarefa(
             @PathVariable Long tarefaId,
-            @RequestBody Map<String, String> body) {
-
-        String novoPrazoStr = body.get("novoPrazo");
-        if (novoPrazoStr == null || novoPrazoStr.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("erro", "Campo 'novoPrazo' obrigatório."));
-        }
-
-        java.time.LocalDate novoPrazo = java.time.LocalDate.parse(novoPrazoStr);
-        Object resultado = tarefaService.prorrogarTarefa(tarefaId, novoPrazo);
+            @Valid @RequestBody ProrrogarTarefaRequest body) {
+        Object resultado = tarefaService.prorrogarTarefa(tarefaId, body.getNovoPrazo());
         return ResponseEntity.ok(resultado);
     }
 
     @PutMapping("/tarefa/{tarefaId}/editar")
+    @Operation(summary = "Editar título, descrição e prazo da tarefa como admin")
     public ResponseEntity<?> editarTarefa(
             @PathVariable Long tarefaId,
-            @RequestBody Map<String, String> body) {
-
-        String titulo = body.get("titulo");
-        String descricao = body.get("descricao");
-        String prazoStr = body.get("prazo");
-
-        if (titulo == null || titulo.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("erro", "Campo 'titulo' obrigatório."));
-        }
-
-        java.time.LocalDate prazo = (prazoStr != null && !prazoStr.isBlank())
-                ? java.time.LocalDate.parse(prazoStr)
-                : null;
-
-        Object resultado = tarefaService.editarTarefaAdmin(tarefaId, titulo, descricao, prazo);
+            @Valid @RequestBody EditarTarefaAdminRequest body) {
+        Object resultado = tarefaService.editarTarefaAdmin(
+                tarefaId, body.getTitulo(), body.getDescricao(), body.getPrazo());
         return ResponseEntity.ok(resultado);
     }
 

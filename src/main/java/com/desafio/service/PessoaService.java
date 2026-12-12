@@ -7,8 +7,11 @@ import java.text.ParseException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
+
+import com.desafio.config.CacheConfig;
 
 import com.desafio.model.Departamento;
 import com.desafio.model.Pessoa;
@@ -28,6 +31,7 @@ public class PessoaService {
 
 	private final DepartamentoRepository departamentoRepository;
 
+	@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE, allEntries = true)
 	public PessoaDTO salvarPessoa(Pessoa pessoa) throws ParseException {
 		PessoaDTO pessoaDTO = new PessoaDTO();
 
@@ -84,6 +88,7 @@ public class PessoaService {
 		}
 	}
 
+	@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE, allEntries = true)
 	public PessoaDTO removerPessoa(Long id) throws ParseException {
 		PessoaDTO pessoaDTO = new PessoaDTO();
 		Pessoa pessoa = pessoaRepository.getById(id);
@@ -98,6 +103,7 @@ public class PessoaService {
 		return pessoaDTO;
 	}
 
+	@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE, allEntries = true)
 	public PessoaDTO alterarPessoa(String nome, Pessoa pessoa) {
 		PessoaDTO pessoaDTO = new PessoaDTO();
 		Pessoa pessoaModel = pessoaRepository.checkNomePessoa(nome);

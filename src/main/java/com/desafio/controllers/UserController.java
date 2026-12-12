@@ -25,15 +25,21 @@ import com.desafio.repository.PessoaRepository;
 import com.desafio.service.NotificacaoService;
 import com.desafio.service.TarefaService;
 import com.desafio.view.TarefaDTO;
+import com.desafio.view.request.MensagemTextoRequest;
 import com.desafio.repository.NotificacaoRepository;
 import com.desafio.repository.TarefaRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 import lombok.RequiredArgsConstructor;
 
 import com.desafio.repository.MensagemRepository;
 
+import javax.validation.Valid;
+
 @RestController
 @RequestMapping("/usuario")
+@Tag(name = "Usuário", description = "Painel do colaborador: tarefas, mensagens ao admin e assistente IA")
 @PreAuthorize("hasRole('USER') or hasRole('ADMIN')")
 @RequiredArgsConstructor
 public class UserController {
@@ -60,17 +66,14 @@ public class UserController {
 
     // Usuário envia mensagem em uma tarefa
     @PostMapping("/tarefa/{id}/mensagem")
+    @Operation(summary = "Enviar mensagem direta ao administrador")
     public ResponseEntity<?> enviarMensagem(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody MensagemTextoRequest body,
             Authentication auth) {
         String email = auth.getName();
-        String texto = body.get("texto");
-        if (texto == null || texto.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("erro", "O campo 'texto' é obrigatório."));
-        }
         try {
-            Object resultado = tarefaService.enviarMensagem(id, email, texto);
+            Object resultado = tarefaService.enviarMensagem(id, email, body.getTexto());
             return ResponseEntity.ok(resultado);
         } catch (javax.persistence.EntityNotFoundException e) {
             return ResponseEntity.status(404).body(Map.of("erro", e.getMessage()));
@@ -81,17 +84,14 @@ public class UserController {
     }
 
     @PostMapping("/tarefa/{id}/mensagem/ia")
+    @Operation(summary = "Enviar dúvida contextual para o assistente de IA")
     public ResponseEntity<?> enviarMensagemParaIa(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody MensagemTextoRequest body,
             Authentication auth) {
         String email = auth.getName();
-        String texto = body.get("texto");
-        if (texto == null || texto.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("erro", "O campo 'texto' e obrigatorio."));
-        }
         try {
-            Object resultado = tarefaService.enviarMensagemParaIa(id, email, texto);
+            Object resultado = tarefaService.enviarMensagemParaIa(id, email, body.getTexto());
             return ResponseEntity.ok(resultado);
         } catch (javax.persistence.EntityNotFoundException e) {
             return ResponseEntity.status(404).body(Map.of("erro", e.getMessage()));

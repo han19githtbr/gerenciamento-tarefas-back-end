@@ -6,7 +6,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -31,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
 @RequestMapping("/tarefas")
+@Tag(name = "Tarefas", description = "CRUD, alocação múltipla, paginação e status de tarefas")
 @RequiredArgsConstructor
 public class TarefaController {
 
@@ -47,8 +51,19 @@ public class TarefaController {
 	}
 
 	@GetMapping("/getAllTarefa")
+	@Operation(summary = "Listar todas as tarefas")
 	public List<TarefaDTO> getAllTarefa() {
 		return tarefaService.getAllTarefa();
+	}
+
+	@GetMapping("/paginadas")
+	@Operation(summary = "Listar tarefas com paginação e ordenação")
+	public Page<TarefaDTO> listarTarefasPaginadas(
+			@RequestParam(defaultValue = "0") int page,
+			@RequestParam(defaultValue = "10") int size,
+			@RequestParam(defaultValue = "id") String sortBy,
+			@RequestParam(defaultValue = "ASC") String direction) {
+		return tarefaService.listarTarefasPaginadas(page, size, sortBy, direction);
 	}
 
 	@PutMapping("/alocar/{tarefaId}/{pessoaId}")

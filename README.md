@@ -56,16 +56,17 @@ Sistema full-stack de gerenciamento de tarefas com controle de acesso por perfil
 
 1. [Visão Geral da Aplicação](#-visão-geral-da-aplicação)
 2. [Funcionalidades Desenvolvidas](#-funcionalidades-desenvolvidas)
-3. [Tecnologias e Bibliotecas — Back-end](#-tecnologias-e-bibliotecas--back-end)
-4. [Melhorias Recomendadas para Evolução Profissional do Back-end](#-melhorias-recomendadas-para-evolução-profissional-do-back-end)
-5. [Tecnologias e Bibliotecas — Front-end](#-tecnologias-e-bibliotecas--front-end)
-6. [Arquitetura e Relacionamento entre as Tecnologias](#-arquitetura-e-relacionamento-entre-as-tecnologias)
-7. [Fluxo da Aplicação — Back-end](#-fluxo-da-aplicação--back-end)
-8. [Fluxo da Aplicação — Front-end](#-fluxo-da-aplicação--front-end)
-9. [Como o Angular se conecta com o Back-end](#-como-o-angular-se-conecta-com-o-back-end)
-10. [Endpoints da API REST](#-endpoints-da-api-rest)
-11. [Variáveis de Ambiente](#-variáveis-de-ambiente)
-12. [Como executar o projeto](#-como-executar-o-projeto)
+3. [Correções de Deploy e Resiliência](#-correções-de-deploy-e-resiliência)
+4. [Tecnologias e Bibliotecas — Back-end](#-tecnologias-e-bibliotecas--back-end)
+5. [Melhorias Recomendadas e Técnicas Requisitadas no Mercado (Back-end e Front-end)](#-melhorias-recomendadas-e-técnicas-requisitadas-no-mercado-back-end-e-front-end)
+6. [Tecnologias e Bibliotecas — Front-end](#-tecnologias-e-bibliotecas--front-end)
+7. [Arquitetura e Relacionamento entre as Tecnologias](#-arquitetura-e-relacionamento-entre-as-tecnologias)
+8. [Fluxo da Aplicação — Back-end](#-fluxo-da-aplicação--back-end)
+9. [Fluxo da Aplicação — Front-end](#-fluxo-da-aplicação--front-end)
+10. [Como o Angular se conecta com o Back-end](#-como-o-angular-se-conecta-com-o-back-end)
+11. [Endpoints da API REST](#-endpoints-da-api-rest)
+12. [Variáveis de Ambiente](#-variáveis-de-ambiente)
+13. [Como executar o projeto](#-como-executar-o-projeto)
 
 ---
 
@@ -146,8 +147,33 @@ O **back-end** expõe uma API REST protegida por JWT (Google OAuth2). O **front-
 - Autenticação via Google Sign-In (OAuth2 / OpenID Connect)
 - O back-end valida o JWT emitido pelo Google via JWK Set URI
 - Perfis de acesso: `ROLE_ADMIN` (e-mail configurado no servidor) e `ROLE_USER` (todos os demais)
-- Todos os endpoints protegidos por Spring Security; apenas `OPTIONS` é público
+- Todos os endpoints de negócio protegidos por Spring Security; `OPTIONS`, `/`, `/health`, `/actuator/health` e `/actuator/info` são públicos para health check
 - CORS configurado globalmente no back-end
+
+---
+
+## 🛠️ Correções de Deploy e Resiliência
+
+Problemas detectados e corrigidos para garantir build limpo em Docker/Render e inicialização estável em produção:
+
+1. **Incompatibilidade do Lombok com Java 17+ no `Dockerfile` (`pom.xml` e `Dockerfile`):**
+   - O `spring-boot-starter-parent` `2.5.4` trazia por padrão o Lombok `1.18.20`, que falha ao compilar em JDK 17+ (como na imagem `maven:3.8.5-openjdk-17` usada pelo Docker/Render).
+   - **Correção:** fixado `<lombok.version>1.18.36</lombok.version>` no `pom.xml` (com `annotationProcessorPaths` no `maven-compiler-plugin` e exclusão do Lombok no `spring-boot-maven-plugin`), garantindo compilação no Java 11, 17 e 21+.
+   - **Correção no `Dockerfile`:** atualizadas as imagens para `maven:3.9-eclipse-temurin-17` (build) e `eclipse-temurin:17-jre` (runtime), substituindo a imagem legada `openjdk:17.0.1-jdk-slim`, além de incluir flags de container (`-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom`) para evitar OOM no plano gratuito do Render (512 MB RAM).
+2. **Normalização automática da URL do PostgreSQL (`DatabaseUrlEnvironmentPostProcessor`):**
+   - No Render, bancos PostgreSQL frequentemente expõem `DATABASE_URL` no formato `postgres://` ou `postgresql://` (em vez de `jdbc:postgresql://`).
+   - **Correção:** criado `DatabaseUrlEnvironmentPostProcessor` (registrado em `META-INF/spring.factories`) que aceita `JDBC_DATABASE_URL` ou faz fallback automático para `DATABASE_URL`, convertendo `postgres://`/`postgresql://` para `jdbc:postgresql://` com extração de usuário/senha e `sslmode=require` automático para hosts remotos.
+3. **Placeholders obrigatórios sem fallback (`application.properties` e `SecurityConfig`):**
+   - Variáveis como `ADMIN_EMAIL`, `MAIL_USERNAME` e `MAIL_PASSWORD` não tinham valor padrão `:`, podendo abortar a inicialização caso não estivessem definidas.
+   - **Correção:** adicionados fallbacks seguros (`${ADMIN_EMAIL:}`, `${MAIL_USERNAME:}`, `${MAIL_PASSWORD:}`, `${ANTHROPIC_MODEL:claude-sonnet-5}`) e verificação nula/case-insensitive para `adminEmail` no `SecurityConfig`.
+4. **Health Check público para PaaS (`HealthController` + Spring Boot Actuator):**
+   - Sem rota pública em `/` ou `/actuator/health`, probes HTTP de plataformas como o Render recebiam `401 Unauthorized`.
+   - **Correção:** adicionado `spring-boot-starter-actuator` e `HealthController` (`GET /` e `GET /health`), liberados no `SecurityConfig` junto a `/actuator/health` e `/actuator/info`.
+5. **Inicialização de schema e Scheduler (`DatabaseSchemaMaintenance`, `LembreteTarefaScheduler`, `TarefaRepository`):**
+   - `DatabaseSchemaMaintenance` passou a escutar `ApplicationReadyEvent` (executando após o Hibernate criar/atualizar tabelas).
+   - `LembreteTarefaScheduler` ganhou `@Transactional` e `TarefaRepository` ganhou `JOIN FETCH` / `DISTINCT` para evitar `LazyInitializationException` na varredura inicial.
+6. **Suíte de testes automatizados (`src/test`):**
+   - Configurado H2 em modo PostgreSQL para testes (`src/test/resources/application.properties`), `spring-security-test` com `@Import(SecurityConfig.class)` e `@WithMockUser` no `DepartamentoControllerTest`, além de novos testes para `DatabaseUrlEnvironmentPostProcessor` e `HealthController`.
 
 ---
 
@@ -156,7 +182,7 @@ O **back-end** expõe uma API REST protegida por JWT (Google OAuth2). O **front-
 ### Linguagem e Plataforma
 | Tecnologia | Versão | Papel |
 |---|---|---|
-| **Java** | 11 (OpenJDK) | Linguagem de programação |
+| **Java** | 11 (compatível com build 11/17/21) | Linguagem de programação |
 | **Maven** | 3.x | Gerenciador de dependências e build |
 
 ### Framework Principal
@@ -167,105 +193,71 @@ O **back-end** expõe uma API REST protegida por JWT (Google OAuth2). O **front-
 | **Spring Boot Starter Data JPA** | 2.5.4 | Integração com JPA/Hibernate para acesso ao banco de dados via repositórios |
 | **Spring Boot Starter Security** | 2.5.4 | Segurança HTTP: filtros de autenticação, autorização e CORS |
 | **Spring Boot Starter OAuth2 Resource Server** | 2.5.4 | Valida tokens JWT emitidos pelo Google, decodifica claims e constrói o contexto de segurança |
+| **Spring Boot Starter Actuator** | 2.5.4 | Health checks (`/actuator/health`) e métricas Micrometer (`/actuator/metrics`) para observabilidade em produção |
+| **Spring Boot Starter Validation** | 2.5.4 | Bean Validation (`@Valid`, `@NotBlank`, `@Size`) em DTOs de request |
+| **Spring Boot Starter Cache** | 2.5.4 | Abstração de cache (`@Cacheable`, `@CacheEvict`) integrada ao Caffeine |
 | **Spring Boot DevTools** | 2.5.4 | Hot reload em desenvolvimento |
 
-### Banco de Dados e ORM
+### Banco de Dados, Migrações e ORM
 | Biblioteca | Versão | Papel |
 |---|---|---|
 | **PostgreSQL Driver** | runtime | Driver JDBC para conexão com o banco PostgreSQL |
+| **Flyway Core** | gerenciado pelo Boot | Migrações SQL versionadas (`V1__schema_inicial.sql`, `V2__indices_performance.sql`) |
+| **H2 Database** | test | Banco em memória (modo PostgreSQL) para execução isolada dos testes automatizados |
 | **Hibernate Core** | 5.6.5.Final | Implementação JPA que mapeia entidades Java para tabelas do banco e gera/executa as queries SQL |
 | **javax.servlet-api** | 4.0.1 | API de servlet (compatível com Spring Boot 2.5.x) |
 
-### Produtividade
-| Biblioteca | Papel |
-|---|---|
-| **Lombok** | Gera automaticamente getters, setters, construtores (`@Data`, `@NoArgsConstructor`, `@RequiredArgsConstructor`) e logging (`@Slf4j`) em tempo de compilação, eliminando boilerplate |
+### Documentação, Cache, Resiliência e Observabilidade
+| Biblioteca | Versão | Papel |
+|---|---|---|
+| **SpringDoc OpenAPI UI** | 1.7.0 | Documentação interativa Swagger UI (`/swagger-ui.html`) e contrato OpenAPI 3 (`/v3/api-docs`) com suporte a Bearer JWT |
+| **Caffeine** | gerenciado pelo Boot | Cache em memória (TTL de 5 min, máx. 500 entradas) para consultas de departamentos |
+| **Resilience4j Retry** | 1.7.1 | Retentativas automáticas nas chamadas HTTP para a API da Anthropic Claude |
+| **Bucket4j Core** | 8.1.1 | Rate limiting por usuário/IP (`RateLimitFilter`) nos endpoints `/ia/**` e `*/mensagem/ia` |
+| **SLF4J MDC (`CorrelationIdFilter`)** | — | Propagação/geração do header `X-Correlation-Id` e registro no MDC para rastreabilidade de logs |
 
-### Testes
+### Produtividade
+| Biblioteca | Versão | Papel |
+|---|---|---|
+| **Lombok** | 1.18.36 | Gera automaticamente getters, setters, construtores (`@Data`, `@NoArgsConstructor`, `@RequiredArgsConstructor`) e logging (`@Slf4j`) em tempo de compilação, compatível com Java 11, 17 e 21+ |
+
+### Testes e Qualidade
 | Biblioteca | Papel |
 |---|---|
 | **Spring Boot Starter Test** | JUnit 5 + Mockito + Spring Test para testes de unidade e integração |
+| **Spring Security Test** | Suporte a `@WithMockUser` e validação de regras de autorização com `MockMvc` |
+| **JaCoCo Maven Plugin (0.8.12)** | Relatório automático de cobertura de código executado na fase `test` |
 
 ---
 
-## 🧭 Melhorias Recomendadas para Evolução Profissional do Back-end
+## 🧭 Melhorias Implementadas e Roadmap Técnico (Back-end e Front-end)
 
-O back-end já possui uma base organizada e funcional: Spring Boot, camadas separadas em `controllers`, `service`, `repository`, `model`, DTOs, segurança com OAuth2/JWT, tratamento global de exceções, scheduler e deploy preparado por variáveis de ambiente. Para deixar a aplicação mais completa e profissional sem quebrar funcionalidades existentes nem o deploy, a melhor estratégia é evoluir em etapas pequenas e compatíveis com o Spring Boot 2.5.4 e Java 11.
+O projeto possui uma base funcional em produção (API REST em Spring Boot com OAuth2/JWT, IA generativa com Anthropic Claude, scheduler, Docker multi-stage e SPA em Angular 13 com lazy loading, guards, interceptors e drag-and-drop) e passou a incorporar as principais bibliotecas e técnicas cobradas em vagas de **Back-end Java/Spring** e **Front-end Angular**:
 
-### Prioridade 1 — Melhorias seguras e de baixo risco
-
-Estas melhorias podem ser adicionadas com impacto controlado, pois não exigem reescrever regras de negócio nem alterar contratos da API imediatamente.
-
-| Melhoria | Biblioteca / Técnica | Por que acrescentar | Cuidado para não quebrar |
+### 1. Back-end (Java / Spring Boot)
+| Categoria | Biblioteca / Técnica | Status | O que foi implementado / Próximos passos |
 |---|---|---|---|
-| **Validação de entrada** | `spring-boot-starter-validation` / Bean Validation | Permite usar `@NotBlank`, `@NotNull`, `@Email`, `@Size` e `@Valid` nos DTOs, deixando controllers mais limpos e respostas mais previsíveis | Começar validando apenas novos DTOs ou campos obrigatórios já exigidos pela regra atual |
-| **Documentação automática da API** | `springdoc-openapi-ui` compatível com Spring Boot 2.x | Gera Swagger UI/OpenAPI para testar endpoints, documentar payloads e facilitar manutenção | Documentar primeiro os endpoints existentes, sem renomear rotas |
-| **Migração versionada do banco** | Flyway ou Liquibase | Substitui ajustes manuais e reduz risco de diferenças entre banco local e produção | Introduzir com baseline do schema atual antes de remover `ddl-auto=update` |
-| **Testes de integração da API** | MockMvc + Spring Security Test | Garante que autenticação, roles e endpoints críticos continuem funcionando após mudanças | Começar por controllers principais: tarefas, pessoas e departamentos |
-| **Mapeamento de DTOs** | MapStruct ou mappers manuais dedicados | Evita conversões espalhadas nos services/controllers e deixa o contrato da API mais claro | Migrar aos poucos, mantendo os nomes e formatos atuais dos JSONs |
-| **Observabilidade básica** | Spring Boot Actuator | Adiciona endpoints de saúde, métricas e informações úteis para deploy em produção | Expor publicamente apenas `/actuator/health`; proteger os demais endpoints |
+| **Validação de entrada** | `spring-boot-starter-validation` (Bean Validation) | ✅ Implementado | DTOs dedicados em `view/request/` com `@NotBlank`, `@Size` e `@Valid`; `GlobalExceptionHandler` padroniza erros `400 Bad Request` com mapa `campos` |
+| **Documentação da API** | `springdoc-openapi-ui` (Swagger / OpenAPI 3) | ✅ Implementado | `SwaggerConfig` + anotações `@Tag`/`@Operation`, expondo `/swagger-ui.html` e `/v3/api-docs` com esquema `BearerAuth` |
+| **Migrações versionadas** | **Flyway** (`flyway-core`) | ✅ Implementado | Scripts `V1__schema_inicial.sql` e `V2__indices_performance.sql` em `db/migration` com `baseline-on-migrate=true` |
+| **Cobertura e Testes** | **JaCoCo** + MockMvc (`@WebMvcTest`) | ✅ Implementado | `jacoco-maven-plugin` (`0.8.12`) gerando relatório na fase `test`; novos testes para filtros, paginação e endpoints de IA |
+| **Cache e Performance** | **Spring Cache** + **Caffeine** | ✅ Implementado | `CacheConfig` (`5 min` TTL, máx. `500` itens) em `DepartamentoService` (`@Cacheable` e `@CacheEvict` em mutações) |
+| **Paginação** | `Pageable` / `Page<TarefaDTO>` (Spring Data JPA) | ✅ Implementado | Endpoint `GET /tarefas/paginadas` com `page`, `size`, `sortBy` e `direction` |
+| **Resiliência e Rate Limiting** | **Resilience4j Retry** + **Bucket4j** | ✅ Implementado | `Retry` com backoff exponencial no `AnthropicService`; `RateLimitFilter` (Token Bucket) limitando `/ia/**` e `*/mensagem/ia` (`429`) |
+| **Observabilidade** | **Micrometer** (Actuator) + **Correlation ID / MDC** | ✅ Implementado | Métricas `ia.requests.total` e `ia.requests.fallback` em `/actuator/metrics` e filtro `CorrelationIdFilter` (`X-Correlation-Id`) |
+| **CI/CD** | **GitHub Actions** | ✅ Implementado | `.github/workflows/ci.yml` validando build e testes em Java 11 e Java 17 |
+| **Evolução Futura** | Testcontainers, MapStruct, Redis, Spring Boot 3.x (Java 17/21 LTS) | 🗺️ Roadmap | Testes com PostgreSQL real em Docker, cache distribuído e migração de `javax.*` para `jakarta.*` |
 
-### Prioridade 2 — Organização arquitetural
-
-A arquitetura atual já segue uma separação clássica em camadas. Para amadurecer o projeto sem trocar tudo de lugar, a evolução recomendada é explicitar melhor as responsabilidades:
-
-```text
-controller  -> recebe HTTP, valida entrada e retorna resposta
-service     -> concentra regras de negócio e transações
-repository  -> acessa o banco com Spring Data JPA
-model       -> representa entidades persistidas
-dto/view    -> representa dados de entrada e saída da API
-config      -> segurança, CORS, exceções e infraestrutura
-scheduler   -> rotinas automáticas agendadas
-```
-
-Uma melhoria simples é separar DTOs de entrada e saída quando o projeto crescer:
-
-```text
-view/
-├── request/
-│   ├── TarefaRequest.java
-│   ├── PessoaRequest.java
-│   └── DepartamentoRequest.java
-└── response/
-    ├── TarefaResponse.java
-    ├── PessoaResponse.java
-    └── DepartamentoResponse.java
-```
-
-Isso deixa claro o que a API recebe e o que ela devolve, sem expor diretamente detalhes das entidades JPA.
-
-### Prioridade 3 — Produção e deploy
-
-Para produção, as melhorias mais profissionais são:
-
-- **Manter configuração por variáveis de ambiente**, como já ocorre com `JDBC_DATABASE_URL`, `PORT`, `ADMIN_EMAIL`, `CORS_ALLOWED_ORIGINS`, `MAIL_USERNAME` e `MAIL_PASSWORD`.
-- **Trocar gradualmente `spring.jpa.hibernate.ddl-auto=update` por migrações versionadas**, depois que Flyway/Liquibase estiver configurado com baseline.
-- **Adicionar health check com Actuator**, útil para Render, Docker e monitoramento.
-- **Remover credenciais fixas de documentação antiga**, mantendo exemplos genéricos como `SUA_SENHA` ou variáveis de ambiente.
-- **Criar perfis de ambiente**, por exemplo `application-dev.properties` e `application-prod.properties`, para separar configuração local de produção.
-
-### Ordem sugerida de implementação
-
-1. Adicionar Bean Validation nos DTOs e controllers.
-2. Adicionar Swagger/OpenAPI para documentar a API atual.
-3. Criar testes de integração dos endpoints mais usados.
-4. Introduzir Flyway ou Liquibase com baseline do banco existente.
-5. Adicionar Actuator com exposição limitada do health check.
-6. Separar DTOs em `request` e `response` conforme novas funcionalidades forem surgindo.
-7. Avaliar MapStruct quando houver muitas conversões repetidas.
-
-### O que evitar neste momento
-
-Algumas mudanças parecem profissionais, mas teriam risco maior para este projeto agora:
-
-- Migrar imediatamente para Spring Boot 3, porque exige Java 17 e troca de `javax.*` para `jakarta.*`.
-- Mudar todos os endpoints REST de uma vez, pois isso quebraria o front-end Angular.
-- Substituir JPA/Hibernate por outra tecnologia de persistência sem uma necessidade real.
-- Transformar o projeto em microserviços antes de haver necessidade de escala ou times separados.
-- Remover `ddl-auto=update` antes de existir uma migração inicial confiável do banco.
-
-Resumo: o caminho mais seguro é manter a arquitetura atual, fortalecer validação, documentação, testes, migração de banco e observabilidade. Essas adições deixam a aplicação com aparência e manutenção de projeto profissional sem mexer no fluxo funcional que já está rodando.
+### 2. Front-end (Angular / TypeScript)
+| Categoria | Biblioteca / Técnica | Status | O que foi implementado / Próximos passos |
+|---|---|---|---|
+| **Formulários tipados e validação** | **Reactive Forms** + validador customizado | ✅ Implementado | `naoApenasEspacosValidator` em `shared/validators/custom-validators.ts` aplicado a título/descrição em `AdicionarTarefaComponent` |
+| **Performance de renderização** | `trackBy` em `*ngFor` | ✅ Implementado | `trackById` nos cards de tarefas e notificações dos dashboards de Admin e Usuário |
+| **Polling reativo sem memory leak** | RxJS `interval` / `timer` + `takeUntil` | ✅ Implementado | `AdminDashboardComponent` e `UsuarioDashboardComponent` encerram assinaturas no `ngOnDestroy` via `destroy$` |
+| **Tratamento global de erros** | `ErrorInterceptor` + `GlobalErrorHandler` + `SKIP_ERROR_TOAST` | ✅ Implementado | Tratamento centralizado de `401` (logout/redirect), `403`, `429`, `5xx` e rede (`0`) com supressão opcional em polling |
+| **Qualidade, Testes e CI** | **Prettier** + **Karma/Jasmine** + **GitHub Actions** | ✅ Implementado | `.prettierrc`, specs unitários (`error.interceptor.spec.ts`, `ia.service.spec.ts`, `custom-validators.spec.ts`) e workflow `.github/workflows/ci.yml` |
+| **Acessibilidade (a11y)** | Atributos **ARIA** | ✅ Implementado | `aria-label`, `aria-current="page"`, `aria-hidden="true"` e `aria-live="polite"` nos menus, notificações e feedback de IA |
+| **Evolução Futura** | NgRx SignalStore, Playwright/Cypress E2E, i18n/PWA, Angular 17/18+ | 🗺️ Roadmap | Gerenciamento de estado centralizado, testes E2E e migração para Standalone Components / Signals |
 
 ---
 
@@ -302,14 +294,16 @@ Resumo: o caminho mais seguro é manter a arquitetura atual, fortalecer validaç
 ### Comunicação Assíncrona
 | Biblioteca | Versão | Papel |
 |---|---|---|
-| **RxJS** | ~7.4.0 | Programação reativa com Observables; usado em chamadas HTTP, `BehaviorSubject` para estado compartilhado entre componentes e `tap` para efeitos colaterais |
+| **RxJS** | ~7.4.0 | Programação reativa com Observables; `BehaviorSubject` para estado compartilhado, `interval`/`timer` com `takeUntil` para polling sem memory leak |
 
-### Ferramentas de Build
+### Ferramentas de Build, Testes e Qualidade
 | Ferramenta | Versão | Papel |
 |---|---|---|
 | **@angular/cli** | ^16.0.0 | CLI do Angular para servir, compilar e gerar código |
 | **@angular-devkit/build-angular** | ~13.1.3 | Webpack + esbuild para bundling e otimização |
 | **esbuild** | ^0.14.0 | Bundler de alta performance usado no build de produção |
+| **Karma + Jasmine** | ~6.3.0 / ~3.10.0 | Execução de testes unitários para interceptors, services e validadores |
+| **Prettier** | `.prettierrc` | Padronização de formatação TypeScript/HTML |
 
 ---
 
@@ -398,20 +392,24 @@ Quando o usuário arrasta e solta um item da lista, o CDK Drag-and-Drop recalcul
 ## 🔄 Fluxo da Aplicação — Back-end
 
 ### 1. Inicialização
-O Spring Boot sobe o Tomcat embarcado na porta `8090` (ou `$PORT` no ambiente de produção). O `DatabaseSchemaMaintenance` executa `@PostConstruct` para ajustar colunas legadas no PostgreSQL. O `LembreteTarefaScheduler` é registrado para execução periódica.
+Antes do `HikariDataSource` abrir conexões, o `DatabaseUrlEnvironmentPostProcessor` normaliza `JDBC_DATABASE_URL` ou `DATABASE_URL` (`postgres://` / `postgresql://` → `jdbc:postgresql://...?sslmode=require`). Em seguida, o Spring Boot sobe o Tomcat embarcado na porta `8090` (ou `$PORT` no ambiente de produção), e o `DatabaseSchemaMaintenance` executa após o `ApplicationReadyEvent` para ajustar colunas legadas no PostgreSQL. O `LembreteTarefaScheduler` é registrado para execução periódica dentro de escopo `@Transactional`.
 
 ### 2. Recebimento de uma requisição HTTP
 ```
-Requisição HTTP ──► Filtro CORS (SecurityConfig) ──► Filtro JWT (Spring Security)
-     ──► Verificação de Role (hasRole) ──► Controller ──► Service ──► Repository ──► PostgreSQL
+Requisição HTTP ──► CorrelationIdFilter (X-Correlation-Id / MDC)
+     ──► Filtro CORS (SecurityConfig) ──► Filtro JWT (Spring Security)
+     ──► RateLimitFilter (Bucket4j em /ia/** e */mensagem/ia)
+     ──► Verificação de Role (hasRole) ──► @Valid Request DTO
+     ──► Controller ──► Service (@Cacheable / Resilience4j Retry) ──► Repository ──► PostgreSQL
                                                                               │
                                                                     Resposta JSON ◄── DTO
 ```
 
-### 3. Autenticação e autorização
-- Toda requisição (exceto `OPTIONS`) passa pelo filtro de autenticação JWT.
+### 3. Autenticação, validação e tratamento de erros
+- Toda requisição (exceto `OPTIONS`, `/`, `/health`, `/actuator/health`, `/actuator/info`, `/swagger-ui/**` e `/v3/api-docs/**`) passa pelo filtro de autenticação JWT.
 - O `JwtAuthenticationConverter` lê o claim `email` do token e define o principal e os papéis.
-- O `GlobalExceptionHandler` captura exceções (`EntityNotFoundException` → 404, `AccessDeniedException` → 403, `IllegalStateException` → 409) e retorna JSON de erro padronizado.
+- DTOs de entrada anotados com Bean Validation (`@Valid`, `@NotBlank`, `@Size`) garantem contratos consistentes antes da camada de serviço.
+- O `GlobalExceptionHandler` captura exceções (`MethodArgumentNotValidException` → 400 com mapa `campos`, `EntityNotFoundException` → 404, `AccessDeniedException` → 403, `IllegalStateException` → 409) e retorna JSON de erro padronizado.
 
 ### 4. Lógica de negócio no Service
 Os Services implementam as regras:
@@ -459,10 +457,12 @@ Componente chama Service Angular
     ──► ngx-toastr exibe feedback visual ao usuário
 ```
 
-### 5. Estado e notificações frontend
+### 5. Estado, tratamento de erros e notificações frontend
 - `NotificationService` (frontend): gerencia um contador de ações locais via `BehaviorSubject` (ex: "adicionou tarefa").
 - `DashboardStateService`: compartilha estado entre componentes do dashboard via `BehaviorSubject`.
-- `LoadingInterceptor` + `LoadingService`: exibe/oculta indicador de carregamento durante as requisições HTTP.
+- `LoadingInterceptor` + `LoadingService`: exibe/oculta indicador de carregamento durante as requisições HTTP (`SKIP_LOADING` para polling).
+- `ErrorInterceptor` + `GlobalErrorHandler`: intercepta erros `401` (limpa sessão e redireciona ao login), `403`, `429` (rate limit), `5xx` e falhas de rede com feedback via `ngx-toastr` (`SKIP_ERROR_TOAST` para polling silencioso).
+- `AdminDashboardComponent` e `UsuarioDashboardComponent`: usam polling reativo com RxJS (`interval`/`timer` + `takeUntil(this.destroy$)`) e `trackById` para otimização de renderização.
 
 ### 6. Drag-and-drop (CDK)
 Quando o usuário solta um card em nova posição:
@@ -568,6 +568,7 @@ Em produção, a variável de ambiente `CORS_ALLOWED_ORIGINS` restringe as orige
 |--------|------|-----------|
 | `POST` | `/tarefas/salvarTarefa` | Criar tarefa |
 | `GET` | `/tarefas/getAllTarefa` | Listar todas as tarefas |
+| `GET` | `/tarefas/paginadas` | Listar tarefas com paginação e ordenação (`page`, `size`, `sortBy`, `direction`) |
 | `GET` | `/tarefas/pendentes` | 3 tarefas sem alocação mais antigas |
 | `GET` | `/tarefas/emAndamento` | Tarefas em andamento |
 | `GET` | `/tarefas/contagemEmAndamento` | Contagem de tarefas em andamento |
@@ -611,6 +612,16 @@ Em produção, a variável de ambiente `CORS_ALLOWED_ORIGINS` restringe as orige
 | `PUT` | `/notificacoes/ler/{id}` | Marcar notificação como lida |
 | `PUT` | `/notificacoes/aprovar-conclusao/{id}` | Aprovar conclusão antecipada |
 
+### Saúde e Monitoramento (Público)
+| Método | Rota | Descrição |
+|--------|------|-----------|
+| `GET` | `/` | Health check rápido da API (`{"status": "UP", "service": "gerenciamento-tarefas-api"}`) |
+| `GET` | `/health` | Endpoint alternativo de health check para PaaS/containers |
+| `GET` | `/actuator/health` | Status detalhado do Spring Boot Actuator |
+| `GET` | `/actuator/metrics` | Métricas Micrometer (inclui `ia.requests.total` e `ia.requests.fallback`) |
+| `GET` | `/swagger-ui.html` | Documentação interativa Swagger UI (OpenAPI 3) |
+| `GET` | `/v3/api-docs` | Especificação OpenAPI 3 em JSON |
+
 ### Inteligência Artificial (`/ia`)
 | Método | Rota | Descrição |
 |--------|------|-----------|
@@ -626,12 +637,17 @@ Configure as seguintes variáveis de ambiente no servidor (ex: Render.com):
 
 | Variável | Descrição | Exemplo |
 |---|---|---|
-| `JDBC_DATABASE_URL` | URL completa do banco PostgreSQL | `jdbc:postgresql://host:5432/dbname?user=u&password=p` |
+| `JDBC_DATABASE_URL` | URL JDBC do PostgreSQL (opcional se `DATABASE_URL` estiver definida) | `jdbc:postgresql://host:5432/dbname?user=u&password=p` |
+| `DATABASE_URL` | URL nativa do PostgreSQL no Render (`postgres://` ou `postgresql://`, convertida automaticamente para JDBC com SSL) | `postgresql://user:pass@host:5432/dbname` |
 | `PORT` | Porta do servidor HTTP | `8090` |
 | `ADMIN_EMAIL` | E-mail do administrador do sistema | `admin@empresa.com` |
 | `CORS_ALLOWED_ORIGINS` | Origens permitidas para CORS | `https://seuapp.vercel.app` |
-| `MAIL_USERNAME` | E-mail para envio de e-mails (SMTP) | `noreply@gmail.com` |
-| `MAIL_PASSWORD` | Senha de app do Gmail | `xxxx xxxx xxxx xxxx` |
+| `ANTHROPIC_API_KEY` | Chave da API Anthropic Claude para recursos de IA | `sk-ant-...` |
+| `ANTHROPIC_MODEL` | Modelo Claude utilizado (opcional; padrão `claude-sonnet-5`) | `claude-sonnet-5` |
+| `RATE_LIMIT_IA_ENABLED` | Habilita/desabilita rate limiting nos endpoints de IA (padrão `true`) | `true` |
+| `RATE_LIMIT_IA_RPM` | Limite de requisições por minuto por usuário/IP na IA (padrão `20`) | `20` |
+| `MAIL_USERNAME` | E-mail para envio de e-mails (SMTP, opcional) | `noreply@gmail.com` |
+| `MAIL_PASSWORD` | Senha de app do Gmail (opcional) | `xxxx xxxx xxxx xxxx` |
 
 ---
 
@@ -658,29 +674,43 @@ mvnw.cmd spring-boot:run
 ```
 
 O servidor sobe em `http://localhost:8090`.
+- **Swagger UI:** `http://localhost:8090/swagger-ui.html`
+- **Métricas Actuator:** `http://localhost:8090/actuator/metrics`
+
+### Testes e Cobertura (Back-end)
+```bash
+mvn test -B
+# Relatório JaCoCo gerado em: target/site/jacoco/index.html
+```
 
 ### Front-end
 
-**Pré-requisitos:** Node.js 16+, Angular CLI
+**Pré-requisitos:** Node.js 16+ (em Node 18+, usar `NODE_OPTIONS=--openssl-legacy-provider`), Angular CLI
 
 ```bash
 cd gerenciamento_tarefas_angular
 
 # Instale as dependências
-npm install
+npm install --legacy-peer-deps
 
 # Execute em modo de desenvolvimento
 npm start
 # ou
-ng serve
+npx ng serve
 ```
 
 O front-end sobe em `http://localhost:4200` e se comunica com o back-end em `http://localhost:8090`.
 
-### Build de produção (Front-end)
+### Build de produção e Testes (Front-end)
 ```bash
-npm run build
-# Os arquivos gerados estarão em /dist/projeto
+# No Linux/macOS:
+NODE_OPTIONS=--openssl-legacy-provider npm run build
+NODE_OPTIONS=--openssl-legacy-provider npx ng test --watch=false --browsers=ChromeHeadless
+
+# No PowerShell (Windows):
+$env:NODE_OPTIONS="--openssl-legacy-provider"; npm run build
+$env:NODE_OPTIONS="--openssl-legacy-provider"; npx ng test --watch=false --browsers=ChromeHeadless
+# Os arquivos de build estarão em /dist/projeto
 ```
 
 ### Docker (Back-end)
@@ -703,10 +733,17 @@ docker run -p 8090:8090 \
 ```
 src/main/java/com/desafio/
 ├── config/
-│   ├── SecurityConfig.java          # CORS, JWT validation, roles
-│   ├── GlobalExceptionHandler.java  # Tratamento centralizado de erros
-│   └── DatabaseSchemaMaintenance.java # Ajustes de schema pós-boot
+│   ├── SecurityConfig.java                    # CORS, JWT validation, roles, Swagger e rotas públicas
+│   ├── SwaggerConfig.java                     # OpenAPI 3 / Swagger UI com BearerAuth
+│   ├── CacheConfig.java                       # Cache em memória com Caffeine
+│   ├── CorrelationIdFilter.java               # Header X-Correlation-Id e MDC SLF4J
+│   ├── RateLimitFilter.java                   # Token Bucket (Bucket4j) para endpoints de IA
+│   ├── GlobalExceptionHandler.java            # Tratamento centralizado de erros e Bean Validation
+│   ├── DatabaseSchemaMaintenance.java         # Ajustes de schema legado após ApplicationReadyEvent
+│   └── DatabaseUrlEnvironmentPostProcessor.java # Normaliza DATABASE_URL/JDBC_DATABASE_URL para JDBC
 ├── controllers/
+│   ├── HealthController.java                  # Health check público (/ e /health)
+│   ├── AiController.java                      # Endpoints REST de IA (/ia/**)
 │   ├── TarefaController.java
 │   ├── PessoaController.java
 │   ├── DepartamentoController.java
@@ -714,6 +751,7 @@ src/main/java/com/desafio/
 │   ├── AdminController.java
 │   └── UserController.java
 ├── service/
+│   ├── AnthropicService.java                  # Integração com a API da Anthropic Claude
 │   ├── TarefaService.java
 │   ├── PessoaService.java
 │   ├── DepartamentoService.java
@@ -733,12 +771,40 @@ src/main/java/com/desafio/
 │   ├── MensagemRepository.java
 │   └── NotificacaoRepository.java
 ├── view/
+│   ├── request/                               # Request DTOs com Bean Validation
+│   │   ├── EditarTarefaAdminRequest.java
+│   │   ├── GerarDescricaoRequest.java
+│   │   ├── MensagemTextoRequest.java
+│   │   ├── ProrrogarTarefaRequest.java
+│   │   ├── ResponderMensagemAdminRequest.java
+│   │   ├── ResponderMensagemIaRequest.java
+│   │   └── SugerirPrazoRequest.java
 │   ├── TarefaDTO.java
 │   ├── PessoaDTO.java
 │   └── DepartamentoDTO.java
 ├── scheduler/
 │   └── LembreteTarefaScheduler.java
 └── DesafioApplication.java
+
+src/main/resources/
+├── application.properties
+├── db/migration/                              # Scripts SQL versionados (Flyway)
+│   ├── V1__schema_inicial.sql
+│   └── V2__indices_performance.sql
+└── META-INF/spring.factories                  # Registro do DatabaseUrlEnvironmentPostProcessor
+
+src/test/
+├── java/com/desafio/
+│   ├── DesafioApplicationTests.java
+│   ├── config/
+│   │   ├── DatabaseUrlEnvironmentPostProcessorTest.java
+│   │   └── RateLimitAndCorrelationFilterTest.java
+│   └── controllers/
+│       ├── AiControllerTest.java
+│       ├── DepartamentoControllerTest.java
+│       ├── HealthControllerTest.java
+│       └── TarefaControllerPaginationTest.java
+└── resources/application.properties           # Configuração de testes com H2 em modo PostgreSQL
 ```
 
 ---
@@ -786,9 +852,20 @@ src/app/
 │   ├── dashboard-state.service.ts
 │   ├── dashboard-dialog.service.ts
 │   └── reordenacao.service.ts
+├── config/
+│   ├── global-error.handler.ts    # ErrorHandler global do Angular
+│   └── toast.config.ts
 ├── interceptors/
-│   ├── auth.interceptor.ts    # Injeta JWT em todas as requests
-│   └── loading.interceptor.ts
+│   ├── auth.interceptor.ts        # Injeta JWT em todas as requests
+│   ├── error.interceptor.ts       # Tratamento global de 401/403/429/5xx/rede
+│   ├── error.interceptor.spec.ts
+│   ├── error-context.ts           # Token SKIP_ERROR_TOAST para polling silencioso
+│   ├── loading.interceptor.ts
+│   └── loading-context.ts
+├── shared/
+│   └── validators/
+│       ├── custom-validators.ts   # naoApenasEspacosValidator
+│       └── custom-validators.spec.ts
 ├── guards/
 │   ├── admin.guard.ts
 │   └── usuario.guard.ts
@@ -940,25 +1017,52 @@ Obtenha sua chave em: https://console.anthropic.com
 |---|---|---|
 | `AnthropicService.java` | Back-end | Chamadas HTTP para a API da Anthropic, com system prompt, temperature por caso de uso e parsing de JSON estruturado |
 | `AiController.java` | Back-end | Endpoints REST `/ia/**` |
+| `HealthController.java` | Back-end | Endpoints públicos `/` e `/health` para health check em produção (Render/Docker) |
+| `DatabaseUrlEnvironmentPostProcessor.java` | Back-end | Normalização automática de `DATABASE_URL` / `JDBC_DATABASE_URL` para JDBC com SSL |
+| `META-INF/spring.factories` | Back-end | Registro do `DatabaseUrlEnvironmentPostProcessor` na inicialização do Spring Boot |
+| `src/test/resources/application.properties` | Back-end (Testes) | Perfil H2 em modo PostgreSQL para execução isolada dos testes |
+| `DatabaseUrlEnvironmentPostProcessorTest.java` | Back-end (Testes) | Testes unitários de conversão da URL do PostgreSQL |
+| `HealthControllerTest.java` | Back-end (Testes) | Testes `MockMvc` garantindo acesso público em `/` e `/health` |
+| `SwaggerConfig.java` | Back-end | Configuração OpenAPI 3 / Swagger UI com autenticação `BearerAuth` |
+| `CacheConfig.java` | Back-end | Cache em memória com Caffeine (`departamentos` e `departamentosComQuantidade`) |
+| `CorrelationIdFilter.java` | Back-end | Filtro para propagação/geração de `X-Correlation-Id` e registro no MDC SLF4J |
+| `RateLimitFilter.java` | Back-end | Rate limiting via Bucket4j nos endpoints `/ia/**` e `*/mensagem/ia` |
+| `view/request/*.java` (7 DTOs) | Back-end | DTOs de entrada com anotações Bean Validation (`@NotBlank`, `@Size`) |
+| `db/migration/V1__schema_inicial.sql` & `V2__indices_performance.sql` | Back-end | Scripts SQL versionados com Flyway |
+| `RateLimitAndCorrelationFilterTest.java`, `AiControllerTest.java`, `TarefaControllerPaginationTest.java` | Back-end (Testes) | Testes de filtros, validação Bean Validation, endpoints de IA e paginação |
+| `.github/workflows/ci.yml` | Back-end (CI) | Pipeline GitHub Actions para Java 11/17 (`mvn test` + JaCoCo + `package`) |
 | `ia.service.ts` | Front-end | Service Angular para Features 2 e 3 |
+| `error.interceptor.ts` & `error-context.ts` | Front-end | Tratamento global de erros HTTP (`401`/`403`/`429`/`5xx`/rede) e token `SKIP_ERROR_TOAST` |
+| `global-error.handler.ts` | Front-end | `ErrorHandler` global para exceções não tratadas no cliente |
+| `custom-validators.ts` | Front-end | Validador `naoApenasEspacosValidator` para formulários reativos |
+| `error.interceptor.spec.ts`, `ia.service.spec.ts`, `custom-validators.spec.ts` | Front-end (Testes) | Suíte de testes unitários Karma/Jasmine |
+| `.prettierrc` & `.github/workflows/ci.yml` | Front-end (Qualidade/CI) | Padronização de código e pipeline CI com build de produção e `ChromeHeadless` |
 
 ### Arquivos modificados
 
 | Arquivo | Modificação |
 |---|---|
-| `AnthropicService.java` | Prompts reescritos com contexto de departamento, histórico de conversa e equipe alocada; saída estruturada em JSON para prazo/complexidade; validação de resposta idêntica ao título; modelo atualizado para `claude-sonnet-5`; requisição HTTP montada via `ObjectMapper` |
-| `AiController.java` | `/ia/gerar-descricao` e `/ia/sugerir-prazo` passam a aceitar `departamento` e a devolver `gerado`, `complexidade` e `justificativa` |
-| `TarefaService.java` | `enviarMensagemParaIa()` monta histórico de mensagens e equipe alocada antes de chamar a IA; separa mensagem direta ao administrador (`enviarMensagemParaAdmin`) de dúvida técnica para IA (`enviarMensagemParaIa`) |
-| `UserController.java` | Expõe endpoints distintos para mensagem ao admin e pergunta para IA |
+| `Dockerfile` | Atualizado para `maven:3.9-eclipse-temurin-17` + `eclipse-temurin:17-jre` e flags de memória de container (`-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0`) |
+| `pom.xml` | Atualizado Lombok para `1.18.36`, adicionados `spring-boot-starter-actuator`, `spring-boot-starter-validation`, `spring-boot-starter-cache`, `caffeine`, `flyway-core`, `springdoc-openapi-ui`, `resilience4j-retry`, `bucket4j-core`, `jacoco-maven-plugin`, `h2` (test) e `spring-security-test` (test) |
+| `SecurityConfig.java` | Liberadas rotas públicas de health check e Swagger/OpenAPI (`/swagger-ui/**`, `/v3/api-docs/**`), registro do `RateLimitFilter` e proteção nula/case-insensitive para `adminEmail` |
+| `GlobalExceptionHandler.java` | Adicionado tratamento de `MethodArgumentNotValidException` retornando `400 Bad Request` com mapa `campos` |
+| `DatabaseSchemaMaintenance.java` | Alterado de `@PostConstruct` para `@EventListener(ApplicationReadyEvent.class)` |
+| `LembreteTarefaScheduler.java` | Adicionado `@Transactional` para evitar `LazyInitializationException` |
+| `TarefaRepository.java` | Adicionados `LEFT JOIN FETCH` e `DISTINCT` nas consultas de lembretes e tarefas vencidas |
+| `DepartamentoControllerTest.java` | Configurado com `@Import(SecurityConfig.class)` e `@WithMockUser(roles = "USER")` |
+| `AnthropicService.java` | Prompts contextuais, parsing JSON, Resilience4j `Retry` com backoff exponencial e métricas Micrometer (`ia.requests.total` / `ia.requests.fallback`) |
+| `AiController.java` | `/ia/gerar-descricao`, `/ia/sugerir-prazo` e `/ia/responder-mensagem` com DTOs validados (`@Valid`) e anotações OpenAPI |
+| `AdminController.java` & `UserController.java` | Uso de DTOs de request validados com `@Valid` e anotações OpenAPI (`@Tag`, `@Operation`) |
+| `TarefaController.java` & `TarefaService.java` | Novo endpoint paginado `GET /tarefas/paginadas` (`Page<TarefaDTO>`); histórico e equipe alocada no fluxo de IA |
+| `DepartamentoService.java` | Cache em memória com `@Cacheable` e `@CacheEvict`/`@Caching` nas mutações |
+| `app.module.ts` | Registro de `ErrorInterceptor` e `GlobalErrorHandler` |
+| `admin.service.ts` | Uso de `SKIP_ERROR_TOAST` e `SKIP_LOADING` via `silentContext` nas requisições de polling |
 | `ia.service.ts` | `gerarDescricao()` e `sugerirPrazo()` enviam o departamento selecionado e tratam os novos campos da resposta |
 | `usuario.service.ts` | Chama `/mensagem` ou `/mensagem/ia` conforme o botão escolhido |
-| `adicionar-tarefa.component.ts` | Resolve o departamento selecionado para enviar às Features 2 e 3; trata `gerado: false` como aviso; exibe complexidade/justificativa do prazo sugerido |
-| `adicionar-tarefa.component.html` | Botões de IA ao lado dos campos |
-| `adicionar-tarefa.component.scss` | Estilos dos botões e feedback de IA |
-| `admin-dashboard.component.ts/html` | Formata horário de recebimento das mensagens em `America/Sao_Paulo` |
-| `usuario-dashboard.component.html` | Bloco de mensagens com botões separados para admin e IA |
-| `usuario-dashboard.component.ts` | Controla estados de envio e formata horários em `America/Sao_Paulo` |
-| `usuario-dashboard.component.scss` | Estilos da bolha de resposta IA |
-| `application.properties` | Propriedade `anthropic.api.key` |
+| `adicionar-tarefa.component.ts/html/scss` | Botões de IA, feedback acessível (`aria-live="polite"`) e validador `naoApenasEspacosValidator` |
+| `admin-dashboard.component.ts/html` | Polling reativo com `interval(30000)` + `takeUntil`, `trackById`, atributos ARIA e formatação de datas em `America/Sao_Paulo` |
+| `usuario-dashboard.component.ts/html/scss` | Polling reativo com `timer(30000, 30000)` + `takeUntil`, `trackById`, atributos ARIA e bolha de resposta IA |
+| `.browserslistrc` | Exclusão dos ranges `safari 18.5-18.6` e `ios_saf 18.5-18.7` para compatibilidade com o `esbuild` do Angular 13 |
+| `application.properties` | Propriedades de Flyway, SpringDoc/Swagger, Actuator (`health,info,metrics`), Anthropic, rate limit (`rate-limit.ia.*`) e fallbacks seguros |
 
 [![My Skills](https://skillicons.dev/icons?i=java)](https://skillicons.dev)

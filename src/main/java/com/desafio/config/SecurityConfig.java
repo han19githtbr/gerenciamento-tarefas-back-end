@@ -1,6 +1,9 @@
 package com.desafio.config;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableGlobalMethodSecurity;
@@ -9,6 +12,7 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -32,6 +36,9 @@ public class SecurityConfig {
     @Value("${cors.allowed-origins}")
     private String[] allowedOrigins;
 
+    @Autowired(required = false)
+    private RateLimitFilter rateLimitFilter;
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
@@ -40,6 +47,16 @@ public class SecurityConfig {
                 .csrf().disable()
                 .authorizeRequests(auth -> auth
                         .antMatchers(org.springframework.http.HttpMethod.OPTIONS, "/**").permitAll()
+                        .antMatchers(
+                                "/",
+                                "/health",
+                                "/actuator/health",
+                                "/actuator/info",
+                                "/swagger-ui.html",
+                                "/swagger-ui/**",
+                                "/v3/api-docs/**",
+                                "/v3/api-docs")
+                        .permitAll()
                         .antMatchers("/admin/**").hasRole("ADMIN")
                         .antMatchers("/usuario/**").hasAnyRole("USER", "ADMIN")
                         .antMatchers("/departamentos/**").hasAnyRole("USER", "ADMIN")
@@ -51,7 +68,19 @@ public class SecurityConfig {
                 .jwt()
                 .jwtAuthenticationConverter(jwtAuthenticationConverter());
 
+        if (rateLimitFilter != null) {
+            http.addFilterAfter(rateLimitFilter, BearerTokenAuthenticationFilter.class);
+        }
+
         return http.build();
+    }
+
+    @Bean
+    @ConditionalOnBean(RateLimitFilter.class)
+    public FilterRegistrationBean<RateLimitFilter> rateLimitFilterRegistration(RateLimitFilter filter) {
+        FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
     }
 
     @Bean
@@ -86,7 +115,8 @@ public class SecurityConfig {
 
         jwtConverter.setJwtGrantedAuthoritiesConverter(jwt -> {
             String email = jwt.getClaimAsString("email");
-            if (adminEmail.equals(email)) {
+            if (adminEmail != null && !adminEmail.isBlank()
+                    && email != null && adminEmail.equalsIgnoreCase(email)) {
                 return List.of(
                         new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMIN"),
                         new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER"));

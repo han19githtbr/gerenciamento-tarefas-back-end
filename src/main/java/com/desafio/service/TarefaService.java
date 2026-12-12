@@ -15,11 +15,16 @@ import lombok.extern.slf4j.Slf4j;
 import javax.persistence.EntityNotFoundException;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.data.domain.Pageable;
+
+import com.desafio.config.CacheConfig;
 
 import com.desafio.model.Mensagem;
 import com.desafio.model.Departamento;
@@ -57,6 +62,7 @@ public class TarefaService {
 
 	private final AnthropicService anthropicService;
 
+	@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE, allEntries = true)
 	public TarefaDTO salvarTarefa(Tarefa tarefa) throws ParseException {
 
 		log.info("Salvando tarefa: " + tarefa.getTitulo());
@@ -222,6 +228,18 @@ public class TarefaService {
 		return tarefasDTO;
 	}
 
+	@Transactional(readOnly = true)
+	public Page<TarefaDTO> listarTarefasPaginadas(int page, int size, String sortBy, String direction) {
+		int safePage = Math.max(0, page);
+		int safeSize = Math.min(100, Math.max(1, size));
+		Sort.Direction sortDirection = "DESC".equalsIgnoreCase(direction) ? Sort.Direction.DESC : Sort.Direction.ASC;
+		String safeSortBy = ("prazo".equals(sortBy) || "titulo".equals(sortBy) || "dataCriacao".equals(sortBy))
+				? sortBy
+				: "id";
+		Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(sortDirection, safeSortBy));
+		return tarefaRepository.findAll(pageable).map(this::montarDTOComPessoasAlocadas);
+	}
+
 	public TarefaDTO finalizarTarefa(Long tarefaId) {
 		Tarefa tarefa = tarefaRepository.findById(tarefaId)
 				.orElseThrow(() -> new EntityNotFoundException("Tarefa não encontrada."));
@@ -247,6 +265,7 @@ public class TarefaService {
 		return tarefaDTO;
 	}
 
+	@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE, allEntries = true)
 	public TarefaDTO removerTarefa(Long id) {
 		TarefaDTO tarefaDTO = new TarefaDTO();
 		Tarefa tarefa = tarefaRepository.getById(id);

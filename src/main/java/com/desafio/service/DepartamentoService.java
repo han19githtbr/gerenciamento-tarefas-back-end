@@ -7,8 +7,13 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
+
+import com.desafio.config.CacheConfig;
 
 import lombok.RequiredArgsConstructor;
 
@@ -27,6 +32,10 @@ public class DepartamentoService {
 
 	private final DepartamentoRepository departamentoRepository;
 
+	@Caching(evict = {
+			@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS, allEntries = true),
+			@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE, allEntries = true)
+	})
 	public DepartamentoDTO salvarDepartamento(Departamento departamento) throws ParseException {
 		DepartamentoDTO departamentoDTO = new DepartamentoDTO();
 		if (departamento.getTitulo() == null) {
@@ -55,6 +64,7 @@ public class DepartamentoService {
 		return departamentoDTO;
 	}
 
+	@Cacheable(CacheConfig.CACHE_DEPARTAMENTOS)
 	@Transactional(readOnly = true)
 	public List<DepartamentoDTO> getAllDepartamento() {
 		List<Departamento> departamentos = departamentoRepository.getAllDepartamento();
@@ -72,6 +82,10 @@ public class DepartamentoService {
 		return departamentoRepository.count();
 	}
 
+	@Caching(evict = {
+			@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS, allEntries = true),
+			@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE, allEntries = true)
+	})
 	public DepartamentoDTO removerDepartamento(Long id) {
 		DepartamentoDTO departamentoDTO = new DepartamentoDTO();
 		Departamento departamento = departamentoRepository.getById(id);
@@ -86,6 +100,10 @@ public class DepartamentoService {
 		return departamentoDTO;
 	}
 
+	@Caching(evict = {
+			@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS, allEntries = true),
+			@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE, allEntries = true)
+	})
 	public DepartamentoDTO alterarDepartamento(String titulo, Departamento departamento) {
 		DepartamentoDTO departamentoDTO = new DepartamentoDTO();
 		Departamento departamentoModel = departamentoRepository.checkTituloDepartamento(titulo);
@@ -133,6 +151,7 @@ public class DepartamentoService {
 		}
 	}
 
+	@Cacheable(CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE)
 	@Transactional(readOnly = true)
 	public List<DepartamentoDTO> listarDepartamentosComQuantidade() {
 		List<Departamento> departamentos = departamentoRepository.findAll();
@@ -161,6 +180,10 @@ public class DepartamentoService {
 		return departamentoDTO;
 	}
 
+	@Caching(evict = {
+			@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS, allEntries = true),
+			@CacheEvict(value = CacheConfig.CACHE_DEPARTAMENTOS_QUANTIDADE, allEntries = true)
+	})
 	public DepartamentoDTO salvarDepartamentoOrder(List<Departamento> departamentoList) throws ParseException {
 		DepartamentoDTO departamentoDTO = new DepartamentoDTO();
 		try {

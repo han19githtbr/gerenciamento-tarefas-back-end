@@ -2,10 +2,16 @@ package com.desafio.controllers;
 
 import com.desafio.service.AnthropicService;
 import com.desafio.service.AnthropicService.PrazoSugerido;
+import com.desafio.view.request.GerarDescricaoRequest;
+import com.desafio.view.request.ResponderMensagemIaRequest;
+import com.desafio.view.request.SugerirPrazoRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import javax.validation.Valid;
 import java.time.LocalDate;
 import java.util.Map;
 
@@ -27,6 +33,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/ia")
+@Tag(name = "Inteligência Artificial", description = "Endpoints de apoio com Anthropic Claude")
 @RequiredArgsConstructor
 public class AiController {
 
@@ -37,21 +44,13 @@ public class AiController {
     /**
      * Recebe título, descrição e departamento de uma tarefa e retorna dias,
      * complexidade e justificativa sugeridos pela IA para o prazo.
-     *
-     * Body: { "titulo": "...", "descricao": "...", "departamento": "..." }
-     * Response: { "diasSugeridos": 12, "prazoSugerido": "2026-09-20",
-     * "complexidade": "Complexa", "justificativa": "..." }
      */
     @PostMapping("/sugerir-prazo")
-    public ResponseEntity<?> sugerirPrazo(@RequestBody Map<String, String> body) {
-        String titulo = body.getOrDefault("titulo", "").trim();
-        String descricao = body.getOrDefault("descricao", "").trim();
-        String departamento = body.getOrDefault("departamento", "").trim();
-
-        if (titulo.isBlank()) {
-            return ResponseEntity.badRequest()
-                    .body(Map.of("erro", "O campo 'titulo' é obrigatório."));
-        }
+    @Operation(summary = "Sugerir prazo e complexidade com IA")
+    public ResponseEntity<?> sugerirPrazo(@Valid @RequestBody SugerirPrazoRequest body) {
+        String titulo = body.getTitulo().trim();
+        String descricao = body.getDescricao() != null ? body.getDescricao().trim() : "";
+        String departamento = body.getDepartamento() != null ? body.getDepartamento().trim() : "";
 
         PrazoSugerido resultado = anthropicService.sugerirPrazoDetalhado(titulo, descricao, departamento);
         LocalDate prazoSugerido = LocalDate.now().plusDays(resultado.getDias());
@@ -68,24 +67,12 @@ public class AiController {
     /**
      * Recebe o título e o departamento de uma tarefa e retorna uma descrição
      * gerada pela IA, contextualizada pelo domínio do departamento.
-     *
-     * Body: { "titulo": "...", "departamento": "..." }
-     * Response: { "descricao": "...", "gerado": true|false }
-     *
-     * Quando "gerado" vem false, a chamada à IA falhou, não estava
-     * configurada, ou a resposta era praticamente idêntica ao título — nesses
-     * casos "descricao" traz um texto de fallback e o front-end deve avisar
-     * o usuário em vez de tratar como sucesso.
      */
     @PostMapping("/gerar-descricao")
-    public ResponseEntity<?> gerarDescricao(@RequestBody Map<String, String> body) {
-        String titulo = body.getOrDefault("titulo", "").trim();
-        String departamento = body.getOrDefault("departamento", "").trim();
-
-        if (titulo.isBlank()) {
-            return ResponseEntity.badRequest()
-                    .body(Map.of("erro", "O campo 'titulo' é obrigatório."));
-        }
+    @Operation(summary = "Gerar descrição contextual com IA")
+    public ResponseEntity<?> gerarDescricao(@Valid @RequestBody GerarDescricaoRequest body) {
+        String titulo = body.getTitulo().trim();
+        String departamento = body.getDepartamento() != null ? body.getDepartamento().trim() : "";
 
         String descricao = anthropicService.gerarDescricao(titulo, departamento);
         boolean gerado = descricao != null && !descricao.isBlank();
@@ -101,25 +88,24 @@ public class AiController {
 
     /**
      * Endpoint auxiliar para testar a geração de resposta a mensagens sem o
-     * enriquecimento automático de histórico/equipe feito pelo
-     * TarefaService. Na prática, a Feature 1 é disparada automaticamente
-     * pelo TarefaService.
-     *
-     * Body: { "titulo": "...", "descricao": "...", "prazo": "...",
-     * "departamento": "...", "status": "...", "mensagem": "...",
-     * "historico": "..." (opcional), "equipe": "..." (opcional) }
+     * enriquecimento automático de histórico/equipe feito pelo TarefaService.
      */
     @PostMapping("/responder-mensagem")
-    public ResponseEntity<?> responderMensagem(@RequestBody Map<String, String> body) {
+    @Operation(summary = "Testar resposta contextual da IA para dúvida de tarefa")
+    public ResponseEntity<?> responderMensagem(@Valid @RequestBody ResponderMensagemIaRequest body) {
         String resposta = anthropicService.gerarRespostaParaMensagem(
-                body.getOrDefault("titulo", ""),
-                body.getOrDefault("descricao", ""),
-                body.getOrDefault("prazo", ""),
-                body.getOrDefault("departamento", ""),
-                body.getOrDefault("status", ""),
-                body.getOrDefault("mensagem", ""),
-                body.getOrDefault("historico", ""),
-                body.getOrDefault("equipe", ""));
+                nullToEmpty(body.getTitulo()),
+                nullToEmpty(body.getDescricao()),
+                nullToEmpty(body.getPrazo()),
+                nullToEmpty(body.getDepartamento()),
+                nullToEmpty(body.getStatus()),
+                body.getMensagem(),
+                nullToEmpty(body.getHistorico()),
+                nullToEmpty(body.getEquipe()));
         return ResponseEntity.ok(Map.of("resposta", resposta));
+    }
+
+    private String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 }

@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.desafio.model.Tarefa;
 import com.desafio.model.TarefaAlocacao;
@@ -23,6 +24,7 @@ public class LembreteTarefaScheduler {
     private final NotificacaoService notificacaoService;
 
     /** Lembrete D-1: executa a cada 2 horas */
+    @Transactional
     @Scheduled(fixedRate = 7_200_000)
     public void enviarLembretes() {
         LocalDate amanha = LocalDate.now().plusDays(1);
@@ -53,6 +55,7 @@ public class LembreteTarefaScheduler {
      * ATENÇÃO: Para o "apenas uma vez", adicione o campo boolean
      * `notificacaoVencimentoEnviada` na entidade Tarefa.
      */
+    @Transactional
     @Scheduled(fixedRate = 3_600_000)
     public void notificarVencidas() {
         LocalDate hoje = LocalDate.now();

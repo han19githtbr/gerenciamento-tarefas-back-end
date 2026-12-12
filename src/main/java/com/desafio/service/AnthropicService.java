@@ -4,16 +4,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.resilience4j.retry.Retry;
+import io.github.resilience4j.retry.RetryConfig;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -35,10 +42,6 @@ public class AnthropicService {
 
     private static final String ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
-    // Modelo Sonnet atual da Anthropic (substitui o snapshot legado
-    // "claude-sonnet-4-20250514").
-    private static final String MODEL = "claude-sonnet-5";
-
     private static final String API_VERSION = "2023-06-01";
     private static final int TIMEOUT_SECS = 20;
 
@@ -54,11 +57,24 @@ public class AnthropicService {
     @Value("${anthropic.api.key:}")
     private String apiKey;
 
+    @Value("${anthropic.model:claude-sonnet-5}")
+    private String model;
+
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(TIMEOUT_SECS))
             .build();
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private final Retry retry = Retry.of("anthropic-api", RetryConfig.<HttpResponse<String>>custom()
+            .maxAttempts(3)
+            .waitDuration(Duration.ofMillis(500))
+            .retryOnResult(res -> res.statusCode() == 429 || res.statusCode() >= 500)
+            .retryExceptions(IOException.class)
+            .build());
+
+    @Autowired(required = false)
+    private ObjectProvider<MeterRegistry> meterRegistryProvider;
 
     // ─────────────────────────────────────────────────────────────────────────
     // DTO interno — resultado estruturado da Feature 2 (prazo + complexidade)
@@ -296,14 +312,17 @@ public class AnthropicService {
      */
     private String chamarAPI(String system, String userContent, double temperature, int maxTokens,
             String fallback) {
+        incrementMetric("ia.requests.total");
+
         if (apiKey == null || apiKey.isBlank()) {
             log.warn("[AnthropicService] ANTHROPIC_API_KEY não configurada. Retornando fallback.");
+            incrementMetric("ia.requests.fallback");
             return fallback;
         }
 
         try {
             ObjectNode root = objectMapper.createObjectNode();
-            root.put("model", MODEL);
+            root.put("model", model);
             root.put("max_tokens", maxTokens);
             root.put("temperature", temperature);
             if (system != null && !system.isBlank()) {
@@ -326,10 +345,22 @@ public class AnthropicService {
                     .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            Supplier<HttpResponse<String>> callSupplier = Retry.decorateSupplier(retry, () -> {
+                try {
+                    return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(e);
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
+                }
+            });
+
+            HttpResponse<String> response = callSupplier.get();
 
             if (response.statusCode() != 200) {
                 log.error("[AnthropicService] Erro HTTP {}: {}", response.statusCode(), response.body());
+                incrementMetric("ia.requests.fallback");
                 return fallback;
             }
 
@@ -340,11 +371,23 @@ public class AnthropicService {
                 return texto == null ? fallback : texto.trim();
             }
 
+            incrementMetric("ia.requests.fallback");
             return fallback;
 
         } catch (Exception e) {
             log.error("[AnthropicService] Falha na chamada à API: {}", e.getMessage());
+            incrementMetric("ia.requests.fallback");
             return fallback;
+        }
+    }
+
+    private void incrementMetric(String name) {
+        if (meterRegistryProvider == null) {
+            return;
+        }
+        MeterRegistry registry = meterRegistryProvider.getIfAvailable();
+        if (registry != null) {
+            registry.counter(name).increment();
         }
     }
 }

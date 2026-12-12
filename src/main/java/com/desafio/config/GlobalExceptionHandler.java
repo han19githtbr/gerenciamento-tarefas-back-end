@@ -2,9 +2,12 @@ package com.desafio.config;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import javax.persistence.EntityNotFoundException;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import lombok.extern.slf4j.Slf4j;
@@ -12,6 +15,21 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<?> handleValidation(MethodArgumentNotValidException ex) {
+        Map<String, String> campos = new LinkedHashMap<>();
+        String primeiraMensagem = "Dados inválidos na requisição.";
+        for (FieldError err : ex.getBindingResult().getFieldErrors()) {
+            if (campos.isEmpty() && err.getDefaultMessage() != null) {
+                primeiraMensagem = err.getDefaultMessage();
+            }
+            campos.putIfAbsent(err.getField(), err.getDefaultMessage());
+        }
+        return ResponseEntity.badRequest().body(Map.of(
+                "erro", primeiraMensagem,
+                "campos", campos));
+    }
 
     @ExceptionHandler(EntityNotFoundException.class)
     public ResponseEntity<?> handleNotFound(EntityNotFoundException ex) {
