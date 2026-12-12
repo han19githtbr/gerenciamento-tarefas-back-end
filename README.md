@@ -314,7 +314,7 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 | `MS_TAREFAS_URL` / `MS_USUARIO_URL` / `MS_DEPARTAMENTO_URL` / `MS_NOTIFICACAO_URL` | Gateway e serviços | URLs internas entre microserviços | `http://localhost:8081..8084` |
 | `JDBC_DATABASE_URL` / `DATABASE_URL` | Domínios | URL do PostgreSQL específico do serviço | `jdbc:postgresql://localhost:5432/db_*` |
 | `DB_USER` / `DB_PASSWORD` | Domínios | Credenciais do PostgreSQL do serviço | `postgres` |
-| `RABBITMQ_HOST` / `RABBITMQ_PORT` / `RABBITMQ_USER` / `RABBITMQ_PASSWORD` | Domínios | Conexão com o broker RabbitMQ | `localhost:5672` (`guest`/`guest`) |
+| `RABBITMQ_HOST` / `RABBITMQ_PORT` / `RABBITMQ_USER` / `RABBITMQ_PASSWORD` / `RABBITMQ_SSL_ENABLED` | Domínios | Conexão com o broker AMQP hospedado; habilite TLS quando exigido pelo provedor | `localhost:5672` (`guest`/`guest`, TLS desativado) |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | `ms-tarefas` | Chave e modelo Claude AI | `""` / `claude-sonnet-5` |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | `ms-notificacao` | Conta SMTP para envio de e-mails (opcional) | `""` |
 

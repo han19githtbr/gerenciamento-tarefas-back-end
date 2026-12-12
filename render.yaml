@@ -41,9 +41,7 @@ services:
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: db-tarefas
-          property: connectionString
+        sync: false
       - key: MS_DEPARTAMENTO_URL
         fromService:
           name: ms-departamento
@@ -56,6 +54,14 @@ services:
           envVarKey: RENDER_EXTERNAL_URL
       - key: RABBITMQ_HOST
         sync: false
+      - key: RABBITMQ_PORT
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_SSL_ENABLED
+        value: "true"
       - key: ANTHROPIC_API_KEY
         sync: false
 
@@ -68,9 +74,7 @@ services:
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: db-usuario
-          property: connectionString
+        sync: false
       - key: MS_DEPARTAMENTO_URL
         fromService:
           name: ms-departamento
@@ -83,6 +87,14 @@ services:
           envVarKey: RENDER_EXTERNAL_URL
       - key: RABBITMQ_HOST
         sync: false
+      - key: RABBITMQ_PORT
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_SSL_ENABLED
+        value: "true"
 
   - type: web
     name: ms-departamento
@@ -93,9 +105,7 @@ services:
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: db-departamento
-          property: connectionString
+        sync: false
       - key: MS_USUARIO_URL
         fromService:
           name: ms-usuario
@@ -108,6 +118,14 @@ services:
           envVarKey: RENDER_EXTERNAL_URL
       - key: RABBITMQ_HOST
         sync: false
+      - key: RABBITMQ_PORT
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_SSL_ENABLED
+        value: "true"
 
   - type: web
     name: ms-notificacao
@@ -118,9 +136,7 @@ services:
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: db-notificacao
-          property: connectionString
+        sync: false
       - key: MS_TAREFAS_URL
         fromService:
           name: ms-tarefas
@@ -128,19 +144,13 @@ services:
           envVarKey: RENDER_EXTERNAL_URL
       - key: RABBITMQ_HOST
         sync: false
+      - key: RABBITMQ_PORT
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_SSL_ENABLED
+        value: "true"
       - key: ADMIN_EMAIL
         sync: false
-
-databases:
-  - name: db-tarefas
-    databaseName: db_tarefas
-    plan: free
-  - name: db-usuario
-    databaseName: db_usuario
-    plan: free
-  - name: db-departamento
-    databaseName: db_departamento
-    plan: free
-  - name: db-notificacao
-    databaseName: db_notificacao
-    plan: free
