@@ -17,8 +17,9 @@ Sistema full-stack de gerenciamento de tarefas evoluído de um **monolito modula
 9. [Integração com Inteligência Artificial (Anthropic Claude)](#-integração-com-inteligência-artificial-anthropic-claude)
 10. [Tecnologias e Bibliotecas](#-tecnologias-e-bibliotecas)
 11. [Variáveis de Ambiente](#-variáveis-de-ambiente)
-12. [Como Executar o Projeto (Maven, Docker Compose e Kubernetes)](#-como-executar-o-projeto-maven-docker-compose-e-kubernetes)
-13. [Estrutura do Mono-repo](#-estrutura-do-mono-repo)
+12. [Deploy em produção (Render, Neon e CloudAMQP)](#deploy-em-produção-render-neon-e-cloudamqp)
+13. [Como Executar o Projeto (Maven, Docker Compose e Kubernetes)](#-como-executar-o-projeto-maven-docker-compose-e-kubernetes)
+14. [Estrutura do Mono-repo](#-estrutura-do-mono-repo)
 
 ---
 
@@ -63,7 +64,7 @@ Sistema full-stack de gerenciamento de tarefas evoluído de um **monolito modula
        └─────────────────┴────────────────────┴──────────────────────┘
                                        │
                          ┌─────────────▼──────────────┐
-                         │   RabbitMQ (5672 / 15672)  │
+                         │ RabbitMQ local / AMQP cloud│
                          │  Exchange: tarefas.exchange│
                          │  DLX: tarefas.dlx          │
                          └────────────────────────────┘
@@ -103,6 +104,7 @@ Seguindo o plano definido em [microservicos.md](microservicos.md), a aplicação
    - `Dockerfile` multi-stage (`maven:3.9-eclipse-temurin-17` → `eclipse-temurin:17-jre`) dedicado para cada um dos 5 serviços executáveis.
    - `docker-compose.yml` na raiz orquestrando RabbitMQ, os 4 bancos PostgreSQL e os 5 microserviços.
    - Manifesto Kubernetes de exemplo em `infra/k8s/ms-tarefas-deployment.yaml` com réplicas, limits de memória/CPU e `readinessProbe`.
+   - Blueprint do Render em `render.yaml`, com um gateway e quatro microserviços; em produção, os bancos são externos (Neon) e o broker AMQP é CloudAMQP.
 
 ---
 
@@ -292,9 +294,9 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 | **Framework Base** | Spring Boot `2.5.4`, Spring Cloud `2020.0.3` |
 | **API Gateway** | Spring Cloud Gateway (WebFlux / Netty) + Bucket4j `8.1.1` |
 | **Comunicação Síncrona** | Spring Cloud OpenFeign + Spring Cloud CircuitBreaker Resilience4j |
-| **Comunicação Assíncrona** | RabbitMQ + `spring-boot-starter-amqp` (Jackson JSON + DLX/DLQ) |
+| **Comunicação Assíncrona** | RabbitMQ local / LavinMQ CloudAMQP em produção + `spring-boot-starter-amqp` (Jackson JSON + DLX/DLQ) |
 | **Segurança** | Spring Security + OAuth2 Resource Server (Google JWK) no Gateway + propagação de headers via `ms-common` |
-| **Banco de Dados e Migrações** | PostgreSQL 15 (4 bancos isolados) + Flyway Core + H2 (testes) |
+| **Banco de Dados e Migrações** | PostgreSQL local (4 bancos isolados) / PostgreSQL gerenciado no Neon + Flyway Core + H2 (testes) |
 | **Cache, Docs e Observabilidade** | Caffeine, SpringDoc OpenAPI `1.7.0`, Actuator/Micrometer, SLF4J MDC (`X-Correlation-Id`) |
 | **E-mail e IA** | `spring-boot-starter-mail` (SMTP), `java.net.http.HttpClient` + Resilience4j Retry `1.7.1` |
 | **Testes e Cobertura** | JUnit 5, Mockito, `MockMvc`, `WebTestClient`, Spring Security Test, JaCoCo `0.8.12` |
@@ -314,9 +316,60 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 | `MS_TAREFAS_URL` / `MS_USUARIO_URL` / `MS_DEPARTAMENTO_URL` / `MS_NOTIFICACAO_URL` | Gateway e serviços | URLs internas entre microserviços | `http://localhost:8081..8084` |
 | `JDBC_DATABASE_URL` / `DATABASE_URL` | Domínios | URL do PostgreSQL específico do serviço | `jdbc:postgresql://localhost:5432/db_*` |
 | `DB_USER` / `DB_PASSWORD` | Domínios | Credenciais do PostgreSQL do serviço | `postgres` |
-| `RABBITMQ_HOST` / `RABBITMQ_PORT` / `RABBITMQ_USER` / `RABBITMQ_PASSWORD` / `RABBITMQ_SSL_ENABLED` | Domínios | Conexão com o broker AMQP hospedado; habilite TLS quando exigido pelo provedor | `localhost:5672` (`guest`/`guest`, TLS desativado) |
+| `RABBITMQ_HOST` / `RABBITMQ_PORT` / `RABBITMQ_USER` / `RABBITMQ_PASSWORD` / `RABBITMQ_VIRTUAL_HOST` / `RABBITMQ_SSL_ENABLED` | Domínios | Conexão AMQP; em produção, use host, porta, credenciais e vhost do provedor, sem colocar a URL completa em `RABBITMQ_HOST` | `localhost:5672` (`guest`/`guest`, vhost `/`, TLS desativado) |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | `ms-tarefas` | Chave e modelo Claude AI | `""` / `claude-sonnet-5` |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | `ms-notificacao` | Conta SMTP para envio de e-mails (opcional) | `""` |
+
+---
+
+## Deploy em produção (Render, Neon e CloudAMQP)
+
+O deploy em nuvem é descrito pelo Blueprint versionado em [`render.yaml`](render.yaml). Ele cria cinco serviços web no Render:
+
+| Serviço Render | Aplicação | Banco Neon |
+|---|---|---|
+| `desafio-backend-java` | `ms-gateway` | — |
+| `ms-tarefas` | `ms-tarefas` | `db_tarefas` |
+| `ms-usuario` | `ms-usuario` | `db_usuario` |
+| `ms-departamento` | `ms-departamento` | `db_departamento` |
+| `ms-notificacao` | `ms-notificacao` | `db_notificacao` |
+
+O gateway é a entrada pública para o front-end. As URLs dos quatro serviços de domínio são injetadas no gateway pelo Blueprint. O front-end deve chamar o gateway, não os microserviços diretamente.
+
+### Bancos PostgreSQL no Neon
+
+O projeto Neon usa a branch `main` e mantém um banco por domínio: `db_tarefas`, `db_usuario`, `db_departamento` e `db_notificacao`. Cada serviço recebe a URL do banco correspondente em `DATABASE_URL`; use a conexão direta (sem pooling) e mantenha as URLs e senhas somente nas variáveis de ambiente do Render. No plano Free, o limite atual de armazenamento é de 1 GB por projeto, compartilhado pelos quatro bancos; confira os [limites atuais do Neon](https://neon.com/pricing/) antes de aumentar o uso.
+
+`DatabaseUrlEnvironmentPostProcessor` normaliza URLs `postgres://` ou `postgresql://` para JDBC e exige SSL para hosts remotos quando necessário. As migrações Flyway de cada serviço criam e atualizam seu próprio esquema; não copie o `flyway_schema_history` do banco antigo para os bancos novos.
+
+No levantamento feito antes da implantação, as tabelas da aplicação no PostgreSQL antigo estavam vazias. Portanto, não havia registros de negócio para importar. Foi gerado um backup lógico local antes da mudança; mantenha-o protegido até concluir a validação e não o envie ao repositório.
+
+### Broker AMQP no CloudAMQP
+
+O ambiente hospedado usa uma instância CloudAMQP do plano compartilhado gratuito **Loyal Lemming (LavinMQ)**. A aplicação conversa com ela pelo protocolo AMQP usando TLS; MQTT não é usado pelos serviços Java.
+
+Configure, nos quatro microserviços, as mesmas variáveis de conexão da instância:
+
+- `RABBITMQ_HOST`: somente o hostname do broker.
+- `RABBITMQ_PORT`: porta AMQPS/TLS fornecida pelo CloudAMQP (5671 nesta configuração).
+- `RABBITMQ_USER` e `RABBITMQ_PASSWORD`: credenciais AMQP.
+- `RABBITMQ_VIRTUAL_HOST`: vhost atribuído à instância.
+- `RABBITMQ_SSL_ENABLED=true`: habilita TLS no Render.
+
+Não use a AMQP URL inteira como valor de `RABBITMQ_HOST` e não confunda os dados AMQP com os dados MQTT. No Docker Compose local, o RabbitMQ usa `localhost:5672`, credenciais de desenvolvimento e TLS desativado.
+
+O plano gratuito do CloudAMQP é compartilhado e destinado a testes, protótipos e projetos pequenos; o limite publicado atualmente é de 2 milhões de mensagens por mês, 40 conexões, 200 filas e 20 mil mensagens enfileiradas. Consulte os [planos atuais do CloudAMQP](https://www.cloudamqp.com/plans/) antes de usar em produção.
+
+### Variáveis do Blueprint e operação
+
+- `CORS_ALLOWED_ORIGINS` no gateway deve conter a origem pública do front-end.
+- `ADMIN_EMAIL` define o endereço administrativo usado pelo gateway e pelo serviço de notificações.
+- `ANTHROPIC_API_KEY` é usada pelo `ms-tarefas`; sem ela, as funções de IA não estarão disponíveis.
+- `MAIL_USERNAME` e `MAIL_PASSWORD` são opcionais e devem ser adicionadas manualmente ao ambiente de `ms-notificacao` se o envio de e-mail SMTP for habilitado.
+- Credenciais de banco, broker, SMTP e IA devem ser preenchidas diretamente no Render, nunca commitadas no Git.
+- Os serviços Render estão configurados no plano Free. Eles podem suspender o processamento após inatividade e demorar para responder à primeira requisição. Verifique os limites e condições atuais do [Render Free](https://render.com/docs/free).
+- Para verificar a implantação, consulte `/health` no gateway e em cada microserviço. A URL pública de cada serviço aparece no painel do Render; não fixe URLs efêmeras neste README.
+- Mantenha o backend e o banco antigos até concluir os testes funcionais e confirmar o gateway em uso. Não exclua recursos antigos apenas porque o Blueprint novo foi criado.
 
 ---
 
