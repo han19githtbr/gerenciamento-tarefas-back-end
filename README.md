@@ -101,7 +101,7 @@ Seguindo o plano definido em [microservicos.md](microservicos.md), a aplicação
    - **Consistência eventual (Eventual Consistency)**: `Pessoa` e `Tarefa` armazenam campos denormalizados (`departamentoTitulo`, `pessoaNome`, `pessoaEmail`) para evitar chamadas síncronas em toda listagem; atualizações em `ms-departamento` e `ms-usuario` publicam `DepartamentoAtualizadoEvent` e `PessoaAtualizadaEvent` para atualizar os registros locais via RabbitMQ.
 
 4. **Infraestrutura Containerizada e CI Independente**:
-   - `Dockerfile` multi-stage (`maven:3.9-eclipse-temurin-17` → `eclipse-temurin:17-jre`) dedicado para cada um dos 5 serviços executáveis.
+   - `Dockerfile` multi-stage (`maven:3.9-eclipse-temurin-17` → `eclipse-temurin:17-jre`) dedicado para cada um dos 5 serviços executáveis. O `ENTRYPOINT` de cada imagem usa flags de JVM voltadas a ambientes com pouca memória/CPU (ver [Ajustes de JVM para o plano Free](#ajustes-de-jvm-para-o-plano-free-do-render)).
    - `docker-compose.yml` na raiz orquestrando RabbitMQ, os 4 bancos PostgreSQL e os 5 microserviços.
    - Manifesto Kubernetes de exemplo em `infra/k8s/ms-tarefas-deployment.yaml` com réplicas, limits de memória/CPU e `readinessProbe`.
    - Blueprint do Render em `render.yaml`, com um gateway e quatro microserviços; em produção, os bancos são externos (Neon) e o broker AMQP é CloudAMQP.
@@ -336,6 +336,9 @@ O deploy em nuvem é descrito pelo Blueprint versionado em [`render.yaml`](rende
 
 O gateway é a entrada pública para o front-end. As URLs dos quatro serviços de domínio são injetadas no gateway pelo Blueprint. O front-end deve chamar o gateway, não os microserviços diretamente.
 
+> **Atenção à URL pública do gateway:** o Render pode acrescentar um sufixo aleatório ao nome do serviço (por exemplo, `desafio-backend-java-xxxx.onrender.com`). A URL correta é a que aparece abaixo do nome do serviço no painel do Render. O `apiUrl` do front-end (`src/environments/environment.prod.ts`) deve apontar exatamente para essa URL. Se existir outro serviço do Render criado a partir deste mesmo repositório (por exemplo, `gerenciamento-tarefas-back-end`), ele também sobe como gateway e responde em `/health`, mas só funciona se tiver as mesmas variáveis `MS_*_URL`; mantenha apenas um gateway ativo e suspenda os duplicados.
+> O branch padrão deste repositório é `master`.
+
 ### Bancos PostgreSQL no Neon
 
 O projeto Neon usa a branch `main` e mantém um banco por domínio: `db_tarefas`, `db_usuario`, `db_departamento` e `db_notificacao`. Cada serviço recebe a URL do banco correspondente em `DATABASE_URL`; use a conexão direta (sem pooling) e mantenha as URLs e senhas somente nas variáveis de ambiente do Render. No plano Free, o limite atual de armazenamento é de 1 GB por projeto, compartilhado pelos quatro bancos; confira os [limites atuais do Neon](https://neon.com/pricing/) antes de aumentar o uso.
@@ -370,6 +373,31 @@ O plano gratuito do CloudAMQP é compartilhado e destinado a testes, protótipos
 - Os serviços Render estão configurados no plano Free. Eles podem suspender o processamento após inatividade e demorar para responder à primeira requisição. Verifique os limites e condições atuais do [Render Free](https://render.com/docs/free).
 - Para verificar a implantação, consulte `/health` no gateway e em cada microserviço. A URL pública de cada serviço aparece no painel do Render; não fixe URLs efêmeras neste README.
 - Mantenha o backend e o banco antigos até concluir os testes funcionais e confirmar o gateway em uso. Não exclua recursos antigos apenas porque o Blueprint novo foi criado.
+
+### Ajustes de JVM para o plano Free do Render
+
+No plano Free, cada serviço dispõe de pouca memória e CPU, e cinco JVMs Spring iniciando ao mesmo tempo podem demorar a abrir a porta HTTP. Para reduzir o consumo, o `ENTRYPOINT` dos cinco `Dockerfile` (`ms-gateway`, `ms-tarefas`, `ms-usuario`, `ms-departamento` e `ms-notificacao`) usa:
+
+| Flag | Efeito |
+|---|---|
+| `-XX:MaxRAMPercentage=60.0` | Limita o heap a 60% da memória do contêiner (antes 75%), deixando margem para metaspace, threads e buffers nativos |
+| `-XX:+UseSerialGC` | Coletor de lixo de menor overhead para contêineres pequenos |
+| `-XX:TieredStopAtLevel=1` | Mantém só o compilador JIT rápido (C1), reduzindo o uso de CPU no startup |
+| `-Xss512k` | Reduz o tamanho da pilha de cada thread |
+| `-XX:MaxMetaspaceSize=160m` | Impede o crescimento ilimitado do metaspace |
+
+Se os logs ainda terminarem em `Port scan timeout reached, no open ports detected`, faça deploy de um serviço por vez (primeiro `ms-departamento`, `ms-usuario`, `ms-tarefas` e `ms-notificacao`; por último o gateway), acompanhe as abas **Events** e **Metrics** do Render em busca de estouro de memória e, se necessário, use um plano com mais recursos nos serviços mais pesados.
+
+### Solução de problemas
+
+| Sintoma | Causa provável | O que fazer |
+|---|---|---|
+| Deploy termina em `Port scan timeout reached, no open ports detected` e `Timed Out`, com logs parando depois de `DefaultSecurityFilterChain` | Startup lento por falta de CPU/memória no plano Free | Aplicar os ajustes de JVM acima, subir os serviços um de cada vez (gateway por último) e verificar memória em **Metrics** |
+| No navegador, todas as rotas (`/departamentos`, `/tarefas/*`, `/pessoas/*`, `/notificacoes/*`, `/admin/*`) retornam `500` com corpo JSON contendo `timestamp`, `path`, `status`, `error` e `requestId` | O erro é gerado pelo próprio gateway (Spring Cloud Gateway), que não consegue encaminhar a chamada ao microserviço | No serviço do gateway, conferir `MS_TAREFAS_URL`, `MS_USUARIO_URL`, `MS_DEPARTAMENTO_URL` e `MS_NOTIFICACAO_URL` (variável ausente ou vazia faz o gateway tentar `localhost`) e procurar o `requestId` nos logs para ver a exceção |
+| `/health` responde `{"service":"ms-gateway","status":"UP"}`, mas o front continua com `500` | `/health` só prova que o gateway está no ar. O front pode estar chamando outro serviço do Render com o mesmo código, sem as variáveis `MS_*_URL` | Confirmar que o `apiUrl` do front é a URL do gateway que tem as variáveis corretas e suspender gateways duplicados |
+| `/admin/dashboard` responde `200` com totais zerados | O BFF do gateway usa fallback (valores `0`) quando um serviço não responde em 4 s | Consultar `/health` de cada microserviço; um `200` no dashboard não garante que todos estejam disponíveis |
+| Primeira requisição demora cerca de um minuto | Serviços do plano Free hibernam após inatividade | Aguardar e tentar novamente |
+| Console do navegador mostra `GmailAcrobatFteCoachmark is not defined` ou `showOneChild is not defined` | Erros de extensões do navegador (Gmail/Acrobat), sem relação com a aplicação | Ignorar ou testar em janela anônima sem extensões |
 
 ---
 
