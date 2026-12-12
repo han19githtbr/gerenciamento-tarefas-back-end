@@ -60,6 +60,8 @@ services:
         sync: false
       - key: RABBITMQ_PASSWORD
         sync: false
+      - key: RABBITMQ_VIRTUAL_HOST
+        sync: false
       - key: RABBITMQ_SSL_ENABLED
         value: "true"
       - key: ANTHROPIC_API_KEY
@@ -93,6 +95,8 @@ services:
         sync: false
       - key: RABBITMQ_PASSWORD
         sync: false
+      - key: RABBITMQ_VIRTUAL_HOST
+        sync: false
       - key: RABBITMQ_SSL_ENABLED
         value: "true"
 
@@ -124,6 +128,8 @@ services:
         sync: false
       - key: RABBITMQ_PASSWORD
         sync: false
+      - key: RABBITMQ_VIRTUAL_HOST
+        sync: false
       - key: RABBITMQ_SSL_ENABLED
         value: "true"
 
@@ -149,6 +155,8 @@ services:
       - key: RABBITMQ_USER
         sync: false
       - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_VIRTUAL_HOST
         sync: false
       - key: RABBITMQ_SSL_ENABLED
         value: "true"
