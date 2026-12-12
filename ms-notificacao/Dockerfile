@@ -15,4 +15,4 @@ FROM eclipse-temurin:17-jre
 WORKDIR /app
 COPY --from=build /app/ms-notificacao/target/ms-notificacao-*.jar app.jar
 EXPOSE 8084
-ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-Djava.security.egd=file:/dev/./urandom", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=60.0", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss512k", "-XX:MaxMetaspaceSize=160m", "-Djava.security.egd=file:/dev/./urandom", "-jar", "app.jar"]
