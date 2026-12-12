@@ -1,0 +1,108 @@
+services:
+  - type: web
+    name: ms-gateway
+    runtime: docker
+    dockerfilePath: ./ms-gateway/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: MS_TAREFAS_URL
+        sync: false
+      - key: MS_USUARIO_URL
+        sync: false
+      - key: MS_DEPARTAMENTO_URL
+        sync: false
+      - key: MS_NOTIFICACAO_URL
+        sync: false
+
+  - type: web
+    name: ms-tarefas
+    runtime: docker
+    dockerfilePath: ./ms-tarefas/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-tarefas
+          property: connectionString
+      - key: MS_DEPARTAMENTO_URL
+        sync: false
+      - key: MS_USUARIO_URL
+        sync: false
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+
+  - type: web
+    name: ms-usuario
+    runtime: docker
+    dockerfilePath: ./ms-usuario/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-usuario
+          property: connectionString
+      - key: MS_DEPARTAMENTO_URL
+        sync: false
+      - key: MS_TAREFAS_URL
+        sync: false
+      - key: RABBITMQ_HOST
+        sync: false
+
+  - type: web
+    name: ms-departamento
+    runtime: docker
+    dockerfilePath: ./ms-departamento/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-departamento
+          property: connectionString
+      - key: MS_USUARIO_URL
+        sync: false
+      - key: MS_TAREFAS_URL
+        sync: false
+      - key: RABBITMQ_HOST
+        sync: false
+
+  - type: web
+    name: ms-notificacao
+    runtime: docker
+    dockerfilePath: ./ms-notificacao/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-notificacao
+          property: connectionString
+      - key: MS_TAREFAS_URL
+        sync: false
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+
+databases:
+  - name: db-tarefas
+    databaseName: db_tarefas
+    plan: free
+  - name: db-usuario
+    databaseName: db_usuario
+    plan: free
+  - name: db-departamento
+    databaseName: db_departamento
+    plan: free
+  - name: db-notificacao
+    databaseName: db_notificacao
+    plan: free
