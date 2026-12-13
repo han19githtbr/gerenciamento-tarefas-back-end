@@ -35,10 +35,22 @@ class NotificacaoEventListenerTest {
 
         listener.onLembreteTarefa(event);
 
-        verify(notificacaoService).criarNotificacao(
-                eq("ana@empresa.com"), eq(12L), contains("Entregar relatorio"));
+        verify(notificacaoService).criarNotificacaoTipada(
+                eq("ana@empresa.com"), eq(12L), contains("Entregar relatorio"), eq("LEMBRETE_PRAZO"));
         verify(emailService).enviarEmail(
                 eq("ana@empresa.com"), contains("Entregar relatorio"), contains("vence amanhã"));
+    }
+
+    @Test
+    void onLembreteTarefaUsesAiGeneratedMessageWhenPresent() {
+        LembreteTarefaEvent event = new LembreteTarefaEvent(
+                12L, "Entregar relatorio", LocalDate.of(2026, 12, 15), "Ana", "ana@empresa.com",
+                "⏰ Amanhã vence o relatório: feche os números hoje.");
+
+        listener.onLembreteTarefa(event);
+
+        verify(notificacaoService).criarNotificacaoTipada(
+                "ana@empresa.com", 12L, "⏰ Amanhã vence o relatório: feche os números hoje.", "LEMBRETE_PRAZO");
     }
 
     @Test

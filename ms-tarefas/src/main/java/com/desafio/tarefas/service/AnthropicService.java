@@ -214,6 +214,58 @@ public class AnthropicService {
         return texto.trim().toLowerCase().replaceAll("[.!?]+$", "");
     }
 
+    /**
+     * Gera o texto curto do alerta "vence amanha" (notificacao in-app, push e e-mail).
+     * Nunca lanca excecao: sem chave de API ou em caso de falha devolve o texto padrao.
+     */
+    public String gerarMensagemLembrete(
+            String tarefaTitulo,
+            String tarefaDescricao,
+            String prazo,
+            String departamento,
+            String status) {
+
+        String fallback = "⏰ Lembrete: a tarefa \"" + tarefaTitulo + "\" vence amanhã! Prazo: " + prazo;
+
+        String system = "Você escreve alertas curtos de prazo para um app de gerenciamento de tarefas. " +
+                "Escreva em português do Brasil, em UMA ou DUAS frases, com no máximo 180 caracteres no total. " +
+                "Deixe claro que a tarefa vence amanhã e cite o título. Se a descrição ou o status ajudarem, " +
+                "dê uma dica prática e específica do que priorizar hoje. Tom amigável e objetivo, sem culpar " +
+                "ninguém. Comece com o emoji ⏰. Sem markdown, sem aspas ao redor, sem saudação.";
+
+        StringBuilder contexto = new StringBuilder();
+        contexto.append("- Título: ").append(tarefaTitulo).append('\n')
+                .append("- Prazo (amanhã): ").append(prazo).append('\n');
+        if (departamento != null && !departamento.isBlank()) {
+            contexto.append("- Departamento: ").append(departamento).append('\n');
+        }
+        if (status != null && !status.isBlank()) {
+            contexto.append("- Status: ").append(status).append('\n');
+        }
+        if (tarefaDescricao != null && !tarefaDescricao.isBlank()) {
+            String desc = tarefaDescricao.length() > 500 ? tarefaDescricao.substring(0, 500) : tarefaDescricao;
+            contexto.append("- Descrição: ").append(desc).append('\n');
+        }
+
+        String texto = chamarAPI(system, contexto.toString(), TEMPERATURE_NATURAL, MAX_TOKENS_CURTO, fallback);
+        return normalizarAlerta(texto, fallback);
+    }
+
+    /** Remove quebras de linha/aspas e limita o tamanho para caber em notificacao (coluna de 255 chars). */
+    private static String normalizarAlerta(String texto, String fallback) {
+        if (texto == null) {
+            return fallback;
+        }
+        String limpo = texto.replaceAll("\\s+", " ").trim();
+        if (limpo.length() >= 2 && limpo.startsWith("\"") && limpo.endsWith("\"")) {
+            limpo = limpo.substring(1, limpo.length() - 1).trim();
+        }
+        if (limpo.isEmpty()) {
+            return fallback;
+        }
+        return limpo.length() > 220 ? limpo.substring(0, 217) + "..." : limpo;
+    }
+
     private String chamarAPI(String system, String userContent, double temperature, int maxTokens, String fallback) {
         incrementMetric("ia.requests.total");
 

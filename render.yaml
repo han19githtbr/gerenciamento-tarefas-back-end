@@ -160,5 +160,9 @@ services:
         sync: false
       - key: RABBITMQ_SSL_ENABLED
         value: "true"
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
       - key: ADMIN_EMAIL
         sync: false

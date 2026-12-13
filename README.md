@@ -470,3 +470,9 @@ gerenciamento-tarefas-back-end/
 ```
 
 [![My Skills](https://skillicons.dev/icons?i=java)](https://skillicons.dev)
+
+## Lembrete D-1 por IA + Web Push
+
+- `ms-tarefas` (`LembreteTarefaScheduler`) roda a cada 2h, busca tarefas que vencem amanhã e ainda não foram lembradas (`tarefa.lembrete_d1_prazo`), pede a mensagem ao `AnthropicService` (fallback para texto padrão sem `ANTHROPIC_API_KEY`) e publica `LembreteTarefaEvent` por colaborador.
+- `ms-notificacao` grava a notificação (`tipo = LEMBRETE_PRAZO`), envia e-mail e dispara **Web Push** para os aparelhos inscritos do usuário (`/notificacoes/push/*`). O payload leva o total de não lidas (`badge`), usado pelo PWA para o número no ícone.
+- Configuração no `ms-notificacao`: gere as chaves com `npx web-push generate-vapid-keys` e defina `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (e, opcionalmente, `VAPID_SUBJECT`, ex.: `mailto:voce@dominio.com`). Sem as chaves o push fica desativado e o restante continua funcionando.

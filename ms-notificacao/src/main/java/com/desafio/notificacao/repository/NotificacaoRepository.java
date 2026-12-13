@@ -8,4 +8,6 @@ import java.util.List;
 public interface NotificacaoRepository extends JpaRepository<Notificacao, Long> {
 
     List<Notificacao> findByDestinatarioEmailAndLidaFalse(String email);
+
+    long countByDestinatarioEmailAndLidaFalse(String email);
 }
