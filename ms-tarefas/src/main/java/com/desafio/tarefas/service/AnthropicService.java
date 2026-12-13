@@ -214,6 +214,51 @@ public class AnthropicService {
         return texto.trim().toLowerCase().replaceAll("[.!?]+$", "");
     }
 
+    /**
+     * Gera o texto curto do alerta enviado quando falta 1 dia para a tarefa vencer.
+     * Retorna {@code null} quando a IA nao esta disponivel (o chamador usa um texto padrao).
+     */
+    public String gerarAlertaPrazo(
+            String tarefaTitulo,
+            String tarefaDescricao,
+            String prazo,
+            String departamento,
+            String status,
+            String equipeAlocada) {
+
+        String system = "Você é um coordenador de projetos atencioso e objetivo. Escreva um alerta curto, " +
+                "em português do Brasil, avisando que a tarefa vence amanhã. Use no máximo 2 frases e até " +
+                "240 caracteres. Cite o título da tarefa entre aspas, diga que o prazo é amanhã e dê uma " +
+                "orientação prática e específica para concluir a tempo, com base na descrição e no status. " +
+                "Se a tarefa ainda não foi iniciada, incentive a começar hoje. Se houver equipe, você pode " +
+                "sugerir alinhar com ela. Não invente fatos, números ou nomes. Não use markdown, listas, " +
+                "emojis nem saudações; devolva apenas o texto do alerta.";
+
+        StringBuilder contexto = new StringBuilder();
+        contexto.append("- Título: ").append(tarefaTitulo).append('\n')
+                .append("- Descrição: ").append(tarefaDescricao == null || tarefaDescricao.isBlank()
+                        ? "Não informada" : tarefaDescricao).append('\n')
+                .append("- Prazo (amanhã): ").append(prazo).append('\n')
+                .append("- Departamento: ").append(departamento == null || departamento.isBlank()
+                        ? "Não informado" : departamento).append('\n')
+                .append("- Status: ").append(status).append('\n');
+        if (equipeAlocada != null && !equipeAlocada.isBlank()) {
+            contexto.append("- Equipe alocada: ").append(equipeAlocada).append('\n');
+        }
+
+        String texto = chamarAPI(system, contexto.toString(), TEMPERATURE_NATURAL, MAX_TOKENS_CURTO, null);
+        if (texto == null || texto.isBlank()) {
+            return null;
+        }
+        String limpo = texto.replaceAll("\\s+", " ").trim();
+        if (limpo.length() > 320) {
+            limpo = limpo.substring(0, 320);
+            int ponto = Math.max(limpo.lastIndexOf('.'), Math.max(limpo.lastIndexOf('!'), limpo.lastIndexOf('?')));
+            limpo = ponto > 120 ? limpo.substring(0, ponto + 1) : limpo.trim() + "…";
+        }
+        return limpo;
+    }
+
     private String chamarAPI(String system, String userContent, double temperature, int maxTokens, String fallback) {
         incrementMetric("ia.requests.total");
 

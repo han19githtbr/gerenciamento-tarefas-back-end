@@ -20,6 +20,7 @@ public class Notificacao {
 
     private Long tarefaId;
 
+    @Column(length = 1000)
     private String mensagem;
 
     private boolean lida;

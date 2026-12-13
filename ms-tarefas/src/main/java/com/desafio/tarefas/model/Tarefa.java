@@ -1,6 +1,7 @@
 package com.desafio.tarefas.model;
 
 import com.desafio.tarefas.view.TarefaDTO;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonManagedReference;
 import lombok.Data;
@@ -44,6 +45,16 @@ public class Tarefa {
 
     @Column(name = "notificacao_vencimento_enviada", columnDefinition = "boolean default false")
     private boolean notificacaoVencimentoEnviada = false;
+
+    /** Prazo para o qual o alerta D-1 da IA foi gerado (se mudar, o alerta e gerado de novo). */
+    @JsonIgnore
+    @Column(name = "lembrete_prazo")
+    private LocalDate lembretePrazo;
+
+    /** Texto do alerta D-1 gerado pela IA. */
+    @JsonIgnore
+    @Column(name = "lembrete_mensagem", length = 1000)
+    private String lembreteMensagem;
 
     @Column(name = "id_pessoa")
     private Long pessoaId;

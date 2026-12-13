@@ -56,6 +56,33 @@ public class NotificacaoService {
         notificacaoRepository.save(n);
     }
 
+    public static final String TIPO_LEMBRETE_PRAZO = "LEMBRETE_PRAZO";
+
+    /**
+     * Cria o lembrete D-1 (tipo {@code LEMBRETE_PRAZO}) uma unica vez por usuario/tarefa.
+     * O scheduler republica o evento a cada 2h; se ja existe um lembrete recente, nada e criado.
+     *
+     * @return {@code true} se criou um novo lembrete, {@code false} se ja existia (duplicado)
+     */
+    public boolean criarLembretePrazo(String email, Long tarefaId, String msg) {
+        if (email == null || email.isBlank()) {
+            return false;
+        }
+        LocalDateTime janela = LocalDateTime.now().minusHours(20);
+        if (notificacaoRepository.existsByDestinatarioEmailAndTarefaIdAndTipoAndDataCriacaoAfter(
+                email, tarefaId, TIPO_LEMBRETE_PRAZO, janela)) {
+            return false;
+        }
+        criarNotificacaoTipada(email, tarefaId, msg, TIPO_LEMBRETE_PRAZO);
+        return true;
+    }
+
+    /** Quantidade de lembretes D-1 nao lidos (numero exibido no icone do app). */
+    @Transactional(readOnly = true)
+    public long contarLembretesPendentes(String email) {
+        return notificacaoRepository.countByDestinatarioEmailAndLidaFalseAndTipo(email, TIPO_LEMBRETE_PRAZO);
+    }
+
     public void criarNotificacaoParaAdmin(Long tarefaId, String msg) {
         criarNotificacao(adminEmail, tarefaId, msg);
     }

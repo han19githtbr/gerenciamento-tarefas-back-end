@@ -3,6 +3,7 @@ package com.desafio.notificacao.messaging;
 import com.desafio.common.events.*;
 import com.desafio.notificacao.service.EmailService;
 import com.desafio.notificacao.service.NotificacaoService;
+import com.desafio.notificacao.service.WebPushService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -15,6 +16,7 @@ public class NotificacaoEventListener {
 
     private final NotificacaoService notificacaoService;
     private final EmailService emailService;
+    private final WebPushService webPushService;
 
     @RabbitListener(queues = RabbitConstants.QUEUE_TAREFA_CRIADA)
     public void onTarefaCriada(TarefaCriadaEvent event) {
@@ -40,10 +42,24 @@ public class NotificacaoEventListener {
         if (event == null || event.getPessoaEmail() == null) {
             return;
         }
-        String msg = "⏰ Lembrete: A tarefa '" + event.getTarefaTitulo()
-                + "' vence amanhã! Prazo: " + event.getPrazo();
-        notificacaoService.criarNotificacao(event.getPessoaEmail(), event.getTarefaId(), msg);
+        String corpo = event.getMensagemIa() != null && !event.getMensagemIa().isBlank()
+                ? event.getMensagemIa().trim()
+                : "A tarefa '" + event.getTarefaTitulo() + "' vence amanhã! Prazo: " + event.getPrazo();
+        String msg = "⏰ Lembrete: " + corpo;
+        if (msg.length() > 1000) {
+            msg = msg.substring(0, 1000);
+        }
+        // O scheduler republica o evento a cada 2h: so o primeiro gera notificacao, e-mail e push.
+        if (!notificacaoService.criarLembretePrazo(event.getPessoaEmail(), event.getTarefaId(), msg)) {
+            return;
+        }
         emailService.enviarEmail(event.getPessoaEmail(), "Lembrete de prazo: " + event.getTarefaTitulo(), msg);
+        webPushService.enviar(
+                event.getPessoaEmail(),
+                "Prazo amanhã: " + event.getTarefaTitulo(),
+                corpo,
+                event.getTarefaId(),
+                notificacaoService.contarLembretesPendentes(event.getPessoaEmail()));
     }
 
     @RabbitListener(queues = RabbitConstants.QUEUE_TAREFA_VENCIDA)
