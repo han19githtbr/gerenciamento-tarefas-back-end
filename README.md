@@ -278,10 +278,10 @@ Todas as rotas externas continuam unificadas pelo API Gateway (`http://localhost
 
 ## 🤖 Integração com Inteligência Artificial (Anthropic Claude)
 
-A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas` (`AiController` + `AnthropicService`), preservando:
+A integração com a API da Anthropic (`claude-sonnet-5-5`) reside no `ms-tarefas` (`AiController` + `AnthropicService`), preservando:
 1. **Assistente de mensagens contextual (`POST /usuario/tarefa/{id}/mensagem/ia`):** inclui título, descrição, prazo, departamento, status, histórico das últimas 5 trocas e equipe alocada.
-2. **Sugestão de prazo com complexidade (`POST /ia/sugerir-prazo`):** retorna `diasSugeridos`, `prazoSugerido`, `complexidade` e `justificativa` em JSON estruturado com `ObjectMapper` e fallback.
-3. **Geração automática de descrição (`POST /ia/gerar-descricao`):** gera descrição contextualizada pelo departamento com flag `gerado: true/false`.
+2. **Sugestão de prazo com complexidade (`POST /ia/sugerir-prazo`):** a IA estima o esforço em horas e converte em **dias úteis** (seg–sex, ~5 h produtivas/dia), usando uma régua de complexidade (Simples ≤ 4 h; Média 1–3 dias; Complexa 4–10; Muito complexa > 10) e a data de hoje (fuso `America/Sao_Paulo`). O servidor calcula a data final **pulando fins de semana** (`AnthropicService.adicionarDiasUteis`). Resposta: `diasSugeridos` (= `diasUteis`), `diasCorridos`, `horasEstimadas`, `prazoSugerido`, `complexidade`, `confianca` (Alta/Média/Baixa — Baixa quando a descrição é vaga ou ausente) e `justificativa`. Há fallback de 7 dias úteis se a IA falhar.
+3. **Geração/aprimoramento de descrição (`POST /ia/gerar-descricao`):** gera uma descrição em 3 linhas — *Objetivo / Escopo / Entrega* — contextualizada pelo departamento (até ~900 caracteres, sem markdown). O campo opcional `descricaoAtual` faz a IA **aprimorar** o texto existente preservando seus fatos. Retorna `gerado: true/false`. A coluna `tarefa.descricao` foi ampliada para `VARCHAR(1000)` (migração `V4__descricao_tarefa_1000.sql`); antes ela limitava a 255 caracteres.
 4. **Proteções:** rate limiting com Bucket4j no `ms-gateway` (`RATE_LIMIT_IA_RPM`), retentativas Resilience4j `Retry` no `AnthropicService` e métricas Micrometer (`ia.requests.total` e `ia.requests.fallback`).
 
 ---
@@ -317,7 +317,7 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 | `JDBC_DATABASE_URL` / `DATABASE_URL` | Domínios | URL do PostgreSQL específico do serviço | `jdbc:postgresql://localhost:5432/db_*` |
 | `DB_USER` / `DB_PASSWORD` | Domínios | Credenciais do PostgreSQL do serviço | `postgres` |
 | `RABBITMQ_HOST` / `RABBITMQ_PORT` / `RABBITMQ_USER` / `RABBITMQ_PASSWORD` / `RABBITMQ_VIRTUAL_HOST` / `RABBITMQ_SSL_ENABLED` | Domínios | Conexão AMQP; em produção, use host, porta, credenciais e vhost do provedor, sem colocar a URL completa em `RABBITMQ_HOST` | `localhost:5672` (`guest`/`guest`, vhost `/`, TLS desativado) |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | `ms-tarefas` | Chave e modelo Claude AI | `""` / `claude-sonnet-5` |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | `ms-tarefas` | Chave e modelo Claude AI (o ID padrão anterior, `claude-sonnet-5`, não é um ID de modelo válido; se a variável estiver definida no Render, atualize-a) | `""` / `claude-sonnet-5-5` |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | `ms-notificacao` | Conta SMTP para envio de e-mails (opcional) | `""` |
 
 ---
@@ -476,3 +476,5 @@ gerenciamento-tarefas-back-end/
 - `ms-tarefas` (`LembreteTarefaScheduler`) roda a cada 2h, busca tarefas que vencem amanhã e ainda não foram lembradas (`tarefa.lembrete_d1_prazo`), pede a mensagem ao `AnthropicService` (fallback para texto padrão sem `ANTHROPIC_API_KEY`) e publica `LembreteTarefaEvent` por colaborador.
 - `ms-notificacao` grava a notificação (`tipo = LEMBRETE_PRAZO`), envia e-mail e dispara **Web Push** para os aparelhos inscritos do usuário (`/notificacoes/push/*`). O payload leva o total de não lidas (`badge`), usado pelo PWA para o número no ícone.
 - Configuração no `ms-notificacao`: gere as chaves com `npx web-push generate-vapid-keys` e defina `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (e, opcionalmente, `VAPID_SUBJECT`, ex.: `mailto:voce@dominio.com`). Sem as chaves o push fica desativado e o restante continua funcionando.
+- **Teste de entrega:** `POST /notificacoes/push/test` (usuário autenticado) envia um push de teste para os aparelhos inscritos dele e responde `resultado`: `ENVIADO` (com `dispositivos`), `SEM_DISPOSITIVO` (aparelho ainda não inscrito) ou `DESATIVADO` (sem chaves VAPID). O front expõe isso no botão **Testar alerta**.
+- **Observação sobre o contador no ícone:** no Android o Chrome **não suporta** a Badging API numérica; o sistema mostra apenas um *ponto* no ícone do app instalado enquanto houver notificação ativa. O número (`badge`) aparece em desktop (Windows/macOS) e iOS (PWA instalado).

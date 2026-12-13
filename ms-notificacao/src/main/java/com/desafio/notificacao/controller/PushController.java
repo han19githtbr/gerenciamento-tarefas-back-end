@@ -53,6 +53,19 @@ public class PushController {
         return ResponseEntity.ok(Map.of("success", true));
     }
 
+    @PostMapping("/test")
+    @Operation(summary = "Enviar um push de teste para os aparelhos inscritos do usuario logado")
+    public Map<String, Object> test(Authentication auth) {
+        int resultado = webPushService.enviarTeste(auth.getName());
+        if (resultado < 0) {
+            return Map.of("resultado", "DESATIVADO", "dispositivos", 0);
+        }
+        if (resultado == 0) {
+            return Map.of("resultado", "SEM_DISPOSITIVO", "dispositivos", 0);
+        }
+        return Map.of("resultado", "ENVIADO", "dispositivos", resultado);
+    }
+
     private static String asString(Object o) {
         return o instanceof String && !((String) o).isBlank() ? (String) o : null;
     }

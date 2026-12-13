@@ -14,4 +14,8 @@ public class GerarDescricaoRequest {
 
     @Size(max = 255, message = "O departamento deve ter no máximo 255 caracteres.")
     private String departamento = "";
+
+    /** Opcional: descricao ja escrita pelo usuario; quando enviada, a IA a aprimora em vez de criar do zero. */
+    @Size(max = 1000, message = "A descrição deve ter no máximo 1000 caracteres.")
+    private String descricaoAtual = "";
 }
