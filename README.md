@@ -15,11 +15,12 @@ Sistema full-stack de gerenciamento de tarefas evoluído de um **monolito modula
 7. [Funcionalidades do Sistema](#-funcionalidades-do-sistema)
 8. [Endpoints da API REST (via API Gateway)](#-endpoints-da-api-rest-via-api-gateway)
 9. [Integração com Inteligência Artificial (Anthropic Claude)](#-integração-com-inteligência-artificial-anthropic-claude)
-10. [Tecnologias e Bibliotecas](#-tecnologias-e-bibliotecas)
-11. [Variáveis de Ambiente](#-variáveis-de-ambiente)
-12. [Deploy em produção (Render, Neon e CloudAMQP)](#deploy-em-produção-render-neon-e-cloudamqp)
-13. [Como Executar o Projeto (Maven, Docker Compose e Kubernetes)](#-como-executar-o-projeto-maven-docker-compose-e-kubernetes)
-14. [Estrutura do Mono-repo](#-estrutura-do-mono-repo)
+10. [Alertas de Prazo (D-1) com IA e Web Push](#-alertas-de-prazo-d-1-com-ia-e-web-push)
+11. [Tecnologias e Bibliotecas](#-tecnologias-e-bibliotecas)
+12. [Variáveis de Ambiente](#-variáveis-de-ambiente)
+13. [Deploy em produção (Render, Neon e CloudAMQP)](#deploy-em-produção-render-neon-e-cloudamqp)
+14. [Como Executar o Projeto (Maven, Docker Compose e Kubernetes)](#-como-executar-o-projeto-maven-docker-compose-e-kubernetes)
+15. [Estrutura do Mono-repo](#-estrutura-do-mono-repo)
 
 ---
 
@@ -76,7 +77,7 @@ Sistema full-stack de gerenciamento de tarefas evoluído de um **monolito modula
 | **`ms-tarefas`** | Core de tarefas, multi-alocação, mensagens, scheduler e IA Claude | `8081` | `db_tarefas` |
 | **`ms-usuario`** | Cadastro de colaboradores (`Pessoa`) e `/usuario/minhas-tarefas` | `8082` | `db_usuario` |
 | **`ms-departamento`** | Gestão de departamentos e cache Caffeine | `8083` | `db_departamento` |
-| **`ms-notificacao`** | Notificações in-app, respostas de prazo, envio de e-mails SMTP e DLQ | `8084` | `db_notificacao` |
+| **`ms-notificacao`** | Notificações in-app, respostas de prazo, envio de e-mails SMTP, alertas push (Web Push) e DLQ | `8084` | `db_notificacao` |
 | **`ms-common`** | Biblioteca interna compartilhada (eventos, segurança via gateway, MDC, exceções) | — (JAR lib) | — |
 
 ---
@@ -265,6 +266,12 @@ Todas as rotas externas continuam unificadas pelo API Gateway (`http://localhost
 - `PUT /notificacoes/ler/{id}`
 - `PUT /notificacoes/aprovar-conclusao/{id}`
 
+### Alertas Push (`/notificacoes/push` → `ms-notificacao`)
+- `GET /notificacoes/push/public-key` — chave pública VAPID e se o push está habilitado
+- `POST /notificacoes/push/subscribe` — registra/atualiza a inscrição push do dispositivo do usuário logado
+- `POST /notificacoes/push/unsubscribe` — remove a inscrição do dispositivo
+- `POST /notificacoes/push/test` — envia um push de teste aos dispositivos do usuário logado
+
 ### Inteligência Artificial (`/ia` → `ms-tarefas`)
 - `POST /ia/gerar-descricao`
 - `POST /ia/sugerir-prazo`
@@ -286,6 +293,38 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 
 ---
 
+## ⏰ Alertas de Prazo (D-1) com IA e Web Push
+
+Quando falta **1 dia** para uma tarefa vencer, cada colaborador alocado recebe um alerta redigido pela IA, em três canais: notificação in-app, e-mail (se o SMTP estiver configurado) e **push no celular/PWA**.
+
+**Fluxo**
+1. `ms-tarefas` (`LembreteTarefaScheduler`, a cada 2h) busca as tarefas não finalizadas com prazo igual a "amanhã" (fuso `America/Sao_Paulo`).
+2. Para cada tarefa, `AnthropicService.gerarAlertaPrazo` redige um alerta curto (até ~240 caracteres) com base no título, descrição, departamento, status e equipe. O texto é guardado na tarefa (`lembrete_prazo`, `lembrete_mensagem`) e reaproveitado enquanto o prazo não mudar; se o prazo for prorrogado, um novo alerta é gerado.
+3. O scheduler publica `LembreteTarefaEvent` (agora com o campo `mensagemIa`) no RabbitMQ. Sem IA disponível, o `ms-notificacao` usa um texto padrão.
+4. `ms-notificacao` cria a notificação `LEMBRETE_PRAZO` **uma única vez** por usuário/tarefa (os eventos repetidos a cada 2h são ignorados), envia o e-mail e dispara o Web Push (`WebPushService`) com o número de lembretes pendentes.
+5. O PWA mostra a notificação no aparelho e atualiza o número no ícone do app (veja o README do front-end).
+
+**Configuração (somente `ms-notificacao`)**
+Gere o par de chaves VAPID uma vez, em um terminal seu (a chave privada não deve ser compartilhada nem commitada):
+
+```
+npx web-push generate-vapid-keys
+```
+
+| Variável | Descrição |
+|---|---|
+| `VAPID_PUBLIC_KEY` | Chave pública VAPID (também é entregue ao navegador por `GET /notificacoes/push/public-key`) |
+| `VAPID_PRIVATE_KEY` | Chave privada VAPID |
+| `VAPID_SUBJECT` | Contato no formato `mailto:voce@exemplo.com` (padrão: `mailto:` + `ADMIN_EMAIL`) |
+
+Sem as chaves, o push fica desativado e os demais canais continuam funcionando. O `ANTHROPIC_API_KEY` do `ms-tarefas` é necessário para o texto gerado pela IA.
+
+**Observações**
+- As inscrições push ficam na tabela `push_inscricao` (migração `V3__push_inscricao_e_lembretes.sql`). Endpoints expirados (HTTP 404/410) são removidos automaticamente, e só são aceitos endpoints dos serviços de push dos navegadores (Google, Mozilla, Apple e Windows).
+- No plano Free do Render os serviços hibernam após inatividade e o scheduler só roda enquanto o serviço está ativo. Para alertas pontuais mesmo sem uso do app, mantenha `ms-tarefas` e `ms-notificacao` ativos (plano pago ou chamadas periódicas a `/health`).
+
+---
+
 ## ⚙️ Tecnologias e Bibliotecas
 
 | Camada / Função | Tecnologia / Biblioteca |
@@ -299,6 +338,7 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 | **Banco de Dados e Migrações** | PostgreSQL local (4 bancos isolados) / PostgreSQL gerenciado no Neon + Flyway Core + H2 (testes) |
 | **Cache, Docs e Observabilidade** | Caffeine, SpringDoc OpenAPI `1.7.0`, Actuator/Micrometer, SLF4J MDC (`X-Correlation-Id`) |
 | **E-mail e IA** | `spring-boot-starter-mail` (SMTP), `java.net.http.HttpClient` + Resilience4j Retry `1.7.1` |
+| **Web Push** | `nl.martijndwars:web-push` `5.1.1` + BouncyCastle `1.70` (VAPID) |
 | **Testes e Cobertura** | JUnit 5, Mockito, `MockMvc`, `WebTestClient`, Spring Security Test, JaCoCo `0.8.12` |
 | **Containers e CI** | Docker, Docker Compose, Kubernetes (`infra/k8s/`), GitHub Actions (`.github/workflows/ci.yml`) |
 
@@ -319,6 +359,7 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 | `RABBITMQ_HOST` / `RABBITMQ_PORT` / `RABBITMQ_USER` / `RABBITMQ_PASSWORD` / `RABBITMQ_VIRTUAL_HOST` / `RABBITMQ_SSL_ENABLED` | Domínios | Conexão AMQP; em produção, use host, porta, credenciais e vhost do provedor, sem colocar a URL completa em `RABBITMQ_HOST` | `localhost:5672` (`guest`/`guest`, vhost `/`, TLS desativado) |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | `ms-tarefas` | Chave e modelo Claude AI | `""` / `claude-sonnet-5` |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | `ms-notificacao` | Conta SMTP para envio de e-mails (opcional) | `""` |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | `ms-notificacao` | Chaves e contato VAPID para os alertas push do PWA (opcional) | `""` / `""` / `mailto:` + `ADMIN_EMAIL` |
 
 ---
 
@@ -369,6 +410,7 @@ O plano gratuito do CloudAMQP é compartilhado e destinado a testes, protótipos
 - `ADMIN_EMAIL` define o endereço administrativo usado pelo gateway e pelo serviço de notificações.
 - `ANTHROPIC_API_KEY` é usada pelo `ms-tarefas`; sem ela, as funções de IA não estarão disponíveis.
 - `MAIL_USERNAME` e `MAIL_PASSWORD` são opcionais e devem ser adicionadas manualmente ao ambiente de `ms-notificacao` se o envio de e-mail SMTP for habilitado.
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` e `VAPID_SUBJECT` habilitam os alertas push do PWA no `ms-notificacao` (veja a seção "Alertas de Prazo (D-1) com IA e Web Push"); preencha-as direto no Render.
 - Credenciais de banco, broker, SMTP e IA devem ser preenchidas diretamente no Render, nunca commitadas no Git.
 - Os serviços Render estão configurados no plano Free. Eles podem suspender o processamento após inatividade e demorar para responder à primeira requisição. Verifique os limites e condições atuais do [Render Free](https://render.com/docs/free).
 - Para verificar a implantação, consulte `/health` no gateway e em cada microserviço. A URL pública de cada serviço aparece no painel do Render; não fixe URLs efêmeras neste README.
