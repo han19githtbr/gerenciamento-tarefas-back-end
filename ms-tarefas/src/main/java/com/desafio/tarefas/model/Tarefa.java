@@ -45,6 +45,10 @@ public class Tarefa {
     @Column(name = "notificacao_vencimento_enviada", columnDefinition = "boolean default false")
     private boolean notificacaoVencimentoEnviada = false;
 
+    /** Prazo para o qual o lembrete D-1 ja foi enviado (evita reenvio a cada execucao do scheduler). */
+    @Column(name = "lembrete_d1_prazo")
+    private LocalDate lembreteD1Prazo;
+
     @Column(name = "id_pessoa")
     private Long pessoaId;
 

@@ -24,6 +24,7 @@ public class NotificacaoService {
     private final NotificacaoRepository notificacaoRepository;
     private final TarefaClient tarefaClient;
     private final EmailService emailService;
+    private final WebPushService webPushService;
 
     @Value("${admin.email:}")
     private String adminEmail;
@@ -35,10 +36,11 @@ public class NotificacaoService {
         Notificacao n = new Notificacao();
         n.setDestinatarioEmail(email);
         n.setTarefaId(tarefaId);
-        n.setMensagem(msg);
+        n.setMensagem(limitar(msg));
         n.setLida(false);
         n.setDataCriacao(LocalDateTime.now());
         notificacaoRepository.save(n);
+        webPushService.notificar(email, "TaskFlow", msg, tarefaId, null);
     }
 
     public void criarNotificacaoPrazoVencido(String email, Long tarefaId, String tituloTarefa) {
@@ -54,6 +56,8 @@ public class NotificacaoService {
         n.setLida(false);
         n.setDataCriacao(LocalDateTime.now());
         notificacaoRepository.save(n);
+        webPushService.notificar(email, "Prazo vencido", "A tarefa \"" + tituloTarefa + "\" venceu. Abra o app para responder.",
+                tarefaId, "PRAZO_VENCIDO");
     }
 
     public void criarNotificacaoParaAdmin(Long tarefaId, String msg) {
@@ -67,11 +71,29 @@ public class NotificacaoService {
         Notificacao n = new Notificacao();
         n.setDestinatarioEmail(email);
         n.setTarefaId(tarefaId);
-        n.setMensagem(msg);
+        n.setMensagem(limitar(msg));
         n.setTipo(tipo);
         n.setLida(false);
         n.setDataCriacao(LocalDateTime.now());
         notificacaoRepository.save(n);
+        webPushService.notificar(email, tituloPush(tipo), msg, tarefaId, tipo);
+    }
+
+    private static String limitar(String msg) {
+        if (msg != null && msg.length() > 255) {
+            return msg.substring(0, 252) + "...";
+        }
+        return msg;
+    }
+
+    private static String tituloPush(String tipo) {
+        if ("LEMBRETE_PRAZO".equals(tipo)) {
+            return "Tarefa vence amanhã";
+        }
+        if ("CONCLUSAO_PENDENTE".equals(tipo)) {
+            return "Conclusão aguardando aprovação";
+        }
+        return "TaskFlow";
     }
 
     @Transactional(readOnly = true)

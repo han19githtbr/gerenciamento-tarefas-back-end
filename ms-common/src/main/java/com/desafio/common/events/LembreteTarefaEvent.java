@@ -16,4 +16,11 @@ public class LembreteTarefaEvent implements Serializable {
     private LocalDate prazo;
     private String pessoaNome;
     private String pessoaEmail;
+    /** Texto do alerta gerado pela IA (opcional; o consumidor usa um texto padrao se vier vazio). */
+    private String mensagem;
+
+    public LembreteTarefaEvent(Long tarefaId, String tarefaTitulo, LocalDate prazo,
+                               String pessoaNome, String pessoaEmail) {
+        this(tarefaId, tarefaTitulo, prazo, pessoaNome, pessoaEmail, null);
+    }
 }

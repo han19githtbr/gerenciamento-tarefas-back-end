@@ -42,7 +42,7 @@ public interface TarefaRepository extends JpaRepository<Tarefa, Long> {
     @Query("SELECT DISTINCT t FROM Tarefa t LEFT JOIN FETCH t.alocacoes a WHERE t.pessoaId = :pessoaId OR a.pessoaId = :pessoaId ORDER BY t.prazo ASC")
     List<Tarefa> findByPessoaId(@Param("pessoaId") Long pessoaId);
 
-    @Query("SELECT DISTINCT t FROM Tarefa t LEFT JOIN FETCH t.alocacoes a WHERE t.prazo = :amanha AND t.finalizado = false AND (t.pessoaId IS NOT NULL OR a IS NOT NULL)")
+    @Query("SELECT DISTINCT t FROM Tarefa t LEFT JOIN FETCH t.alocacoes a WHERE t.prazo = :amanha AND t.finalizado = false AND (t.lembreteD1Prazo IS NULL OR t.lembreteD1Prazo <> t.prazo) AND (t.pessoaId IS NOT NULL OR a IS NOT NULL)")
     List<Tarefa> findTarefasParaLembrete(@Param("amanha") LocalDate amanha);
 
     @Query("SELECT COUNT(t) FROM Tarefa t WHERE t.prazo < :hoje AND t.finalizado = false")

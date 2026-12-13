@@ -40,9 +40,12 @@ public class NotificacaoEventListener {
         if (event == null || event.getPessoaEmail() == null) {
             return;
         }
-        String msg = "⏰ Lembrete: A tarefa '" + event.getTarefaTitulo()
+        String msg = event.getMensagem() != null && !event.getMensagem().isBlank()
+                ? event.getMensagem()
+                : "⏰ Lembrete: A tarefa '" + event.getTarefaTitulo()
                 + "' vence amanhã! Prazo: " + event.getPrazo();
-        notificacaoService.criarNotificacao(event.getPessoaEmail(), event.getTarefaId(), msg);
+        notificacaoService.criarNotificacaoTipada(
+                event.getPessoaEmail(), event.getTarefaId(), msg, "LEMBRETE_PRAZO");
         emailService.enviarEmail(event.getPessoaEmail(), "Lembrete de prazo: " + event.getTarefaTitulo(), msg);
     }
 
