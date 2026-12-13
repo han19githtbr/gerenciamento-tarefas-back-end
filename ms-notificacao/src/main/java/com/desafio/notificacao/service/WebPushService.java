@@ -112,6 +112,31 @@ public class WebPushService {
         }
     }
 
+    /**
+     * Envia um push de teste para todos os aparelhos inscritos do usuario.
+     * Retorna -1 se o push esta desativado no servidor (sem chaves VAPID), 0 se o usuario nao tem aparelho
+     * inscrito, ou a quantidade de aparelhos para os quais o push service aceitou a mensagem.
+     */
+    public int enviarTeste(String email) {
+        if (pushService == null) {
+            return -1;
+        }
+        List<PushSubscription> subs = subscriptionRepository.findByEmail(email);
+        if (subs.isEmpty()) {
+            return 0;
+        }
+        long naoLidas = notificacaoRepository.countByDestinatarioEmailAndLidaFalse(email);
+        byte[] payload = montarPayload("TaskFlow",
+                "Notificação de teste: seus alertas estão funcionando.", null, "TESTE", Math.max(1, naoLidas));
+        int aceitos = 0;
+        for (PushSubscription sub : subs) {
+            if (enviar(sub, payload)) {
+                aceitos++;
+            }
+        }
+        return aceitos;
+    }
+
     private byte[] montarPayload(String titulo, String corpo, Long tarefaId, String tipo, long naoLidas) {
         ObjectNode n = objectMapper.createObjectNode();
         n.put("title", titulo);
@@ -125,7 +150,7 @@ public class WebPushService {
         return n.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    private void enviar(PushSubscription sub, byte[] payload) {
+    private boolean enviar(PushSubscription sub, byte[] payload) {
         try {
             Notification notification = new Notification(
                     sub.getEndpoint(), sub.getP256dh(), sub.getAuth(), payload);
@@ -133,11 +158,15 @@ public class WebPushService {
             if (status == 404 || status == 410) {
                 // aparelho desinstalou o app / revogou a permissao
                 subscriptionRepository.delete(sub);
+                return false;
             } else if (status >= 400) {
                 log.warn("[WebPush] Push service respondeu HTTP {} para inscricao {}", status, sub.getId());
+                return false;
             }
+            return true;
         } catch (Exception e) {
             log.warn("[WebPush] Erro ao enviar para inscricao {}: {}", sub.getId(), e.getMessage());
+            return false;
         }
     }
 }

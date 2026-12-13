@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 
 import javax.validation.Valid;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 
 @RestController
@@ -31,13 +32,22 @@ public class AiController {
         String departamento = body.getDepartamento() != null ? body.getDepartamento().trim() : "";
 
         PrazoSugerido resultado = anthropicService.sugerirPrazoDetalhado(titulo, descricao, departamento);
-        LocalDate prazoSugerido = LocalDate.now().plusDays(resultado.getDias());
+        LocalDate hoje = AnthropicService.hoje();
+        LocalDate prazoSugerido = AnthropicService.adicionarDiasUteis(hoje, resultado.getDias());
+        long diasCorridos = ChronoUnit.DAYS.between(hoje, prazoSugerido);
+        String confianca = resultado.getConfianca() == null ? "Média" : resultado.getConfianca();
 
-        return ResponseEntity.ok(Map.of(
-                "diasSugeridos", resultado.getDias(),
-                "prazoSugerido", prazoSugerido.toString(),
-                "complexidade", resultado.getComplexidade(),
-                "justificativa", resultado.getJustificativa()));
+        // diasSugeridos = dias ÚTEIS (mantido por compatibilidade); diasCorridos = distância real até a data.
+        Map<String, Object> resposta = new java.util.LinkedHashMap<>();
+        resposta.put("diasSugeridos", resultado.getDias());
+        resposta.put("diasUteis", resultado.getDias());
+        resposta.put("diasCorridos", diasCorridos);
+        resposta.put("horasEstimadas", resultado.getHoras());
+        resposta.put("prazoSugerido", prazoSugerido.toString());
+        resposta.put("complexidade", resultado.getComplexidade());
+        resposta.put("confianca", confianca);
+        resposta.put("justificativa", resultado.getJustificativa());
+        return ResponseEntity.ok(resposta);
     }
 
     @PostMapping("/gerar-descricao")
@@ -46,7 +56,9 @@ public class AiController {
         String titulo = body.getTitulo().trim();
         String departamento = body.getDepartamento() != null ? body.getDepartamento().trim() : "";
 
-        String descricao = anthropicService.gerarDescricao(titulo, departamento);
+        String descricaoAtual = body.getDescricaoAtual() != null ? body.getDescricaoAtual().trim() : "";
+
+        String descricao = anthropicService.gerarDescricao(titulo, departamento, descricaoAtual);
         boolean gerado = descricao != null && !descricao.isBlank();
 
         return ResponseEntity.ok(Map.of(

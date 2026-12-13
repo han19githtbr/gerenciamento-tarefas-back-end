@@ -53,4 +53,33 @@ class AiControllerTest {
                 .andExpect(jsonPath("$.justificativa").value("Implementação isolada com testes."))
                 .andExpect(jsonPath("$.prazoSugerido").isNotEmpty());
     }
+
+    @Test
+    void sugerirPrazoExpoeDiasUteisHorasEConfianca() throws Exception {
+        when(anthropicService.sugerirPrazoDetalhado("Migrar banco", "Migração do PostgreSQL", "Tecnologia"))
+                .thenReturn(new PrazoSugerido(8, "Complexa", "Migração com janela de manutenção.", 36, "Alta"));
+
+        mockMvc.perform(post("/ia/sugerir-prazo")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"titulo\":\"Migrar banco\",\"descricao\":\"Migração do PostgreSQL\",\"departamento\":\"Tecnologia\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.diasUteis").value(8))
+                .andExpect(jsonPath("$.diasSugeridos").value(8))
+                .andExpect(jsonPath("$.horasEstimadas").value(36))
+                .andExpect(jsonPath("$.confianca").value("Alta"))
+                .andExpect(jsonPath("$.diasCorridos").isNumber());
+    }
+
+    @Test
+    void gerarDescricaoRepassaDescricaoAtual() throws Exception {
+        when(anthropicService.gerarDescricao("Criar relatório", "Financeiro", "mensal"))
+                .thenReturn("Objetivo: consolidar os resultados.\nEscopo: coletar dados.\nEntrega: relatório validado.");
+
+        mockMvc.perform(post("/ia/gerar-descricao")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"titulo\":\"Criar relatório\",\"departamento\":\"Financeiro\",\"descricaoAtual\":\"mensal\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gerado").value(true))
+                .andExpect(jsonPath("$.descricao").value(org.hamcrest.Matchers.startsWith("Objetivo:")));
+    }
 }

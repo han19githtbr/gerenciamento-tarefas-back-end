@@ -19,7 +19,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.TextStyle;
+import java.util.Locale;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,11 +40,15 @@ public class AnthropicService {
     private static final double TEMPERATURE_NATURAL = 0.65;
     private static final int MAX_TOKENS_CURTO = 200;
     private static final int MAX_TOKENS_MEDIO = 400;
+    private static final int MAX_TOKENS_PRAZO = 500;
+    private static final int MAX_TOKENS_DESCRICAO = 450;
+    private static final int DESCRICAO_MAX_CHARS = 900;
+    private static final ZoneId FUSO = ZoneId.of("America/Sao_Paulo");
 
     @Value("${anthropic.api.key:}")
     private String apiKey;
 
-    @Value("${anthropic.model:claude-sonnet-5}")
+    @Value("${anthropic.model:claude-sonnet-5-5}")
     private String model;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -58,22 +67,57 @@ public class AnthropicService {
     @Autowired(required = false)
     private ObjectProvider<MeterRegistry> meterRegistryProvider;
 
+    /**
+     * Estimativa de prazo. {@code dias} sao DIAS UTEIS (a data final pula sabados e domingos).
+     * {@code horas} = esforco total estimado; {@code confianca} = Alta | Media | Baixa
+     * (Baixa quando a descricao e vaga ou ausente).
+     */
     @Getter
     public static class PrazoSugerido {
         private final int dias;
         private final String complexidade;
         private final String justificativa;
+        private final int horas;
+        private final String confianca;
 
         public PrazoSugerido(int dias, String complexidade, String justificativa) {
+            this(dias, complexidade, justificativa, 0, "Média");
+        }
+
+        public PrazoSugerido(int dias, String complexidade, String justificativa, int horas, String confianca) {
             this.dias = dias;
             this.complexidade = complexidade;
             this.justificativa = justificativa;
+            this.horas = horas;
+            this.confianca = confianca;
         }
 
         public static PrazoSugerido fallback() {
             return new PrazoSugerido(7, "Média",
-                    "Não foi possível estimar automaticamente; usando prazo padrão de 7 dias.");
+                    "Não foi possível estimar automaticamente; usando prazo padrão de 7 dias úteis.", 0, "Baixa");
         }
+    }
+
+    /** Soma {@code dias} dias uteis (seg-sex) a partir de {@code inicio}, sem contar o proprio dia. */
+    public static LocalDate adicionarDiasUteis(LocalDate inicio, int dias) {
+        LocalDate data = inicio;
+        int restantes = Math.max(dias, 0);
+        while (restantes > 0) {
+            data = data.plusDays(1);
+            DayOfWeek d = data.getDayOfWeek();
+            if (d != DayOfWeek.SATURDAY && d != DayOfWeek.SUNDAY) {
+                restantes--;
+            }
+        }
+        // se o inicio cair no fim de semana e dias == 0, empurra para a segunda-feira
+        while (data.getDayOfWeek() == DayOfWeek.SATURDAY || data.getDayOfWeek() == DayOfWeek.SUNDAY) {
+            data = data.plusDays(1);
+        }
+        return data;
+    }
+
+    public static LocalDate hoje() {
+        return LocalDate.now(FUSO);
     }
 
     public String gerarRespostaParaMensagem(
@@ -120,21 +164,34 @@ public class AnthropicService {
     }
 
     public PrazoSugerido sugerirPrazoDetalhado(String titulo, String descricao, String departamento) {
-        String system = "Você é um especialista em gerenciamento de projetos. Sua tarefa é analisar o " +
-                "título, a descrição e o departamento de uma tarefa e estimar um prazo realista para " +
-                "concluí-la. Primeiro raciocine internamente sobre a complexidade da tarefa, considerando " +
-                "o tipo de trabalho típico do departamento informado (por exemplo: tarefas de tecnologia " +
-                "podem envolver desenvolvimento, testes e revisão; tarefas administrativas costumam ser " +
-                "mais rápidas). Depois, responda APENAS com um objeto JSON válido, sem markdown, sem texto " +
-                "antes ou depois, no seguinte formato exato:\n" +
-                "{\"dias\": <inteiro entre 1 e 90>, \"complexidade\": \"Simples|Média|Complexa|Muito complexa\", " +
-                "\"justificativa\": \"<uma frase curta explicando a estimativa>\"}";
+        String system = "Você é um gerente de projetos sênior especialista em estimativas. Estime o prazo " +
+                "REALISTA para concluir UMA tarefa, contando apenas DIAS ÚTEIS (segunda a sexta) de uma pessoa " +
+                "dedicada, incluindo o tempo de revisão/validação.\n\n" +
+                "Método (raciocine internamente, não escreva o raciocínio):\n" +
+                "1. Identifique o que precisa ser entregue e o tipo de trabalho típico do departamento.\n" +
+                "2. Quebre mentalmente em etapas e estime o esforço total em horas.\n" +
+                "3. Converta em dias úteis considerando ~5 horas produtivas por dia, e some reuniões, dependências " +
+                "e revisão quando a descrição indicar integração, aprovação de terceiros ou múltiplas entregas.\n" +
+                "4. Se a descrição for curta, vaga ou ausente, assuma o escopo mais provável e reduza a confiança.\n\n" +
+                "Referência de complexidade: Simples = até 4 horas (1 dia útil); Média = 1 a 3 dias úteis; " +
+                "Complexa = 4 a 10 dias úteis; Muito complexa = mais de 10 dias úteis. " +
+                "Nunca devolva menos de 1 nem mais de 90 dias úteis.\n\n" +
+                "Responda APENAS com um objeto JSON válido, sem markdown e sem texto antes ou depois:\n" +
+                "{\"horas\": <inteiro>, \"diasUteis\": <inteiro>, " +
+                "\"complexidade\": \"Simples|Média|Complexa|Muito complexa\", " +
+                "\"confianca\": \"Alta|Média|Baixa\", " +
+                "\"justificativa\": \"<1 frase curta em português citando o principal fator da estimativa>\"}";
 
+        LocalDate hoje = hoje();
+        String descricaoInformada = descricao == null || descricao.isBlank()
+                ? "(não informada — estimativa menos confiável)" : descricao;
         String user = String.format(
-                "Título: %s\nDescrição: %s\nDepartamento: %s",
-                titulo, descricao, departamento == null || departamento.isBlank() ? "Não informado" : departamento);
+                "Hoje é %s, %s.\nTítulo: %s\nDescrição: %s\nDepartamento: %s",
+                hoje.getDayOfWeek().getDisplayName(TextStyle.FULL, new Locale("pt", "BR")), hoje,
+                titulo, descricaoInformada,
+                departamento == null || departamento.isBlank() ? "Não informado" : departamento);
 
-        String raw = chamarAPI(system, user, TEMPERATURE_DETERMINISTICA, MAX_TOKENS_CURTO, null);
+        String raw = chamarAPI(system, user, TEMPERATURE_DETERMINISTICA, MAX_TOKENS_PRAZO, null);
 
         if (raw == null || raw.isBlank()) {
             return PrazoSugerido.fallback();
@@ -147,25 +204,25 @@ public class AnthropicService {
     private PrazoSugerido tentarParsearJsonDePrazo(String raw) {
         String jsonCandidato = extrairPrimeiroObjetoJson(raw);
         if (jsonCandidato == null) {
-            String apenasDigitos = raw.replaceAll("[^0-9]", "");
-            if (!apenasDigitos.isEmpty()) {
-                try {
-                    int dias = Math.min(90, Math.max(1, Integer.parseInt(apenasDigitos.substring(0,
-                            Math.min(2, apenasDigitos.length())))));
-                    return new PrazoSugerido(dias, "Média", "Estimativa aproximada (formato inesperado da IA).");
-                } catch (NumberFormatException ignored) {
-                    return null;
-                }
-            }
             return null;
         }
 
         try {
             JsonNode node = objectMapper.readTree(jsonCandidato);
-            int dias = Math.min(365, Math.max(1, node.path("dias").asInt(7)));
+            // aceita "diasUteis" (novo) ou "dias" (formato antigo)
+            int dias = node.path("diasUteis").asInt(node.path("dias").asInt(0));
+            int horas = Math.max(0, node.path("horas").asInt(0));
+            if (dias <= 0 && horas > 0) {
+                dias = (int) Math.ceil(horas / 5.0);
+            }
+            if (dias <= 0) {
+                return null;
+            }
+            dias = Math.min(90, Math.max(1, dias));
             String complexidade = node.path("complexidade").asText("Média");
+            String confianca = node.path("confianca").asText("Média");
             String justificativa = node.path("justificativa").asText("Estimativa gerada pela IA.");
-            return new PrazoSugerido(dias, complexidade, justificativa);
+            return new PrazoSugerido(dias, complexidade, justificativa, horas, confianca);
         } catch (Exception e) {
             log.error("[AnthropicService] Falha ao parsear JSON de prazo: {}", e.getMessage());
             return null;
@@ -178,23 +235,42 @@ public class AnthropicService {
     }
 
     public String gerarDescricao(String titulo, String departamento) {
-        String system = "Você é um analista de projetos sênior. Sua tarefa é interpretar o título de uma " +
-                "tarefa e, com base no departamento informado, escrever uma descrição profissional e " +
-                "realista do que essa tarefa provavelmente envolve. NUNCA repita o título literalmente ou " +
-                "quase literalmente — elabore a partir dele. A descrição deve ter de 2 a 3 frases e cobrir: " +
-                "(1) o que precisa ser feito, (2) o contexto ou domínio técnico/de negócio envolvido, " +
-                "considerando o departamento, e (3) o que se espera como entrega ou critério de conclusão. " +
-                "Não invente números, nomes ou prazos específicos. Não use markdown. Texto simples apenas.";
+        return gerarDescricao(titulo, departamento, null);
+    }
 
-        String user = String.format(
-                "Título da tarefa: %s\nDepartamento: %s",
-                titulo, departamento == null || departamento.isBlank() ? "Não informado" : departamento);
+    /**
+     * Gera (ou, se {@code descricaoAtual} vier preenchida, aprimora) a descricao da tarefa.
+     * Formato: 3 linhas — Objetivo / Escopo / Entrega — com no maximo {@value #DESCRICAO_MAX_CHARS} caracteres.
+     */
+    public String gerarDescricao(String titulo, String departamento, String descricaoAtual) {
+        String system = "Você é um analista de projetos sênior. Escreva a descrição de uma tarefa a partir do " +
+                "título e do departamento, em português do Brasil, em TEXTO SIMPLES (sem markdown, sem emojis, " +
+                "sem asteriscos, sem marcadores) com exatamente 3 linhas neste formato:\n" +
+                "Objetivo: <1 frase começando com verbo no infinitivo, explicando o resultado esperado e por quê>\n" +
+                "Escopo: <2 a 4 atividades concretas separadas por ponto e vírgula, típicas do departamento>\n" +
+                "Entrega: <1 frase com o critério verificável de que a tarefa está concluída>\n\n" +
+                "Regras: NUNCA repita o título literalmente; elabore a partir dele. Use vocabulário do domínio do " +
+                "departamento. Não invente nomes, números, datas, ferramentas específicas ou pessoas que não " +
+                "estejam no texto de entrada. Se o título for vago, assuma a interpretação mais comum e mantenha " +
+                "o texto genérico o bastante para ser correto. Máximo de 600 caracteres no total. Responda só com " +
+                "as 3 linhas.";
 
-        String resultado = chamarAPI(system, user, TEMPERATURE_NATURAL, MAX_TOKENS_MEDIO, null);
+        StringBuilder user = new StringBuilder();
+        user.append("Título da tarefa: ").append(titulo).append('\n')
+            .append("Departamento: ")
+            .append(departamento == null || departamento.isBlank() ? "Não informado" : departamento);
+        if (descricaoAtual != null && !descricaoAtual.isBlank()) {
+            user.append("\nDescrição atual escrita pelo usuário (preserve todos os fatos dela e aprimore a " +
+                    "clareza e a completude): ").append(descricaoAtual.trim());
+        }
+
+        String resultado = chamarAPI(system, user.toString(), TEMPERATURE_NATURAL, MAX_TOKENS_DESCRICAO, null);
 
         if (resultado == null || resultado.isBlank()) {
             return null;
         }
+
+        resultado = limparDescricao(resultado);
 
         String tituloNormalizado = normalizar(titulo);
         String resultadoNormalizado = normalizar(resultado);
@@ -205,6 +281,20 @@ public class AnthropicService {
         }
 
         return resultado;
+    }
+
+    /** Remove markdown residual e limita o tamanho (a coluna aceita 1000 caracteres). */
+    static String limparDescricao(String texto) {
+        String limpo = texto.replace("\r", "")
+                .replaceAll("[*`#]+", "")
+                .replaceAll("(?m)^\\s*[-•]\\s+", "")
+                .replaceAll("[ \\t]+", " ")
+                .replaceAll("\\n{3,}", "\n\n")
+                .trim();
+        if (limpo.length() > DESCRICAO_MAX_CHARS) {
+            limpo = limpo.substring(0, DESCRICAO_MAX_CHARS - 1).trim() + "…";
+        }
+        return limpo;
     }
 
     private String normalizar(String texto) {
