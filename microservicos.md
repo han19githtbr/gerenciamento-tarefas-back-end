@@ -266,6 +266,7 @@ Cada micro-serviço:
 - `GET /notificacoes/pendentes`
 - `PUT /notificacoes/ler/{id}`
 - `PUT /notificacoes/aprovar-conclusao/{id}`
+- `GET /notificacoes/push/public-key`, `POST /notificacoes/push/subscribe`, `POST /notificacoes/push/unsubscribe` (Web Push / PWA)
 - `POST /usuario/notificacao/{id}/responder-vencimento`
 
 **Comunicação assíncrona:** Consome eventos do `ms-tarefas` via RabbitMQ/Kafka:

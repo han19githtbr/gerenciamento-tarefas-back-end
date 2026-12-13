@@ -15,11 +15,12 @@ Sistema full-stack de gerenciamento de tarefas evoluído de um **monolito modula
 7. [Funcionalidades do Sistema](#-funcionalidades-do-sistema)
 8. [Endpoints da API REST (via API Gateway)](#-endpoints-da-api-rest-via-api-gateway)
 9. [Integração com Inteligência Artificial (Anthropic Claude)](#-integração-com-inteligência-artificial-anthropic-claude)
-10. [Tecnologias e Bibliotecas](#-tecnologias-e-bibliotecas)
-11. [Variáveis de Ambiente](#-variáveis-de-ambiente)
-12. [Deploy em produção (Render, Neon e CloudAMQP)](#deploy-em-produção-render-neon-e-cloudamqp)
-13. [Como Executar o Projeto (Maven, Docker Compose e Kubernetes)](#-como-executar-o-projeto-maven-docker-compose-e-kubernetes)
-14. [Estrutura do Mono-repo](#-estrutura-do-mono-repo)
+10. [Lembrete D-1 por IA + Web Push (PWA)](#-lembrete-d-1-por-ia--web-push-pwa)
+11. [Tecnologias e Bibliotecas](#-tecnologias-e-bibliotecas)
+12. [Variáveis de Ambiente](#-variáveis-de-ambiente)
+13. [Deploy em produção (Render, Neon e CloudAMQP)](#deploy-em-produção-render-neon-e-cloudamqp)
+14. [Como Executar o Projeto (Maven, Docker Compose e Kubernetes)](#-como-executar-o-projeto-maven-docker-compose-e-kubernetes)
+15. [Estrutura do Mono-repo](#-estrutura-do-mono-repo)
 
 ---
 
@@ -134,12 +135,13 @@ Seguindo o plano definido em [microservicos.md](microservicos.md), a aplicação
 - Gerencia `Tarefa`, `TarefaAlocacao` e `Mensagem`, mantendo dados denormalizados do departamento e dos colaboradores alocados.
 - **Endpoints administrativos e do colaborador:** paginação (`GET /tarefas/paginadas`), multi-alocação/desalocação, início/finalização, mensagens diretas ao admin, prorrogação, edição e encerramento forçado.
 - **Inteligência Artificial (`AiController` + `AnthropicService`):** gera descrições (`POST /ia/gerar-descricao`), sugere prazos com complexidade (`POST /ia/sugerir-prazo`) e responde dúvidas contextuais (`POST /usuario/tarefa/{id}/mensagem/ia`) com histórico de mensagens e equipe alocada, usando **Resilience4j Retry** e métricas Micrometer (`ia.requests.total` / `ia.requests.fallback`).
-- **Scheduler e Eventos (`LembreteTarefaScheduler`):** a cada 2h publica `LembreteTarefaEvent` (D-1) e a cada 1h publica `TarefaVencidaEvent` no RabbitMQ, além de publicar `TarefaCriadaEvent`, `UsuarioAlocadoEvent` e `NotificacaoSolicitadaEvent`.
+- **Scheduler e Eventos (`LembreteTarefaScheduler`):** a cada 2h publica `LembreteTarefaEvent` (D-1) e a cada 1h publica `TarefaVencidaEvent` no RabbitMQ, além de publicar `TarefaCriadaEvent`, `UsuarioAlocadoEvent` e `NotificacaoSolicitadaEvent`. O lembrete D-1 é enviado **uma única vez por prazo** (coluna `tarefa.lembrete_d1_prazo`, migration `V3`) e traz um texto curto **gerado pela IA** (`AnthropicService.gerarMensagemLembrete`, com fallback para texto padrão). Veja [Lembrete D-1 por IA + Web Push](#-lembrete-d-1-por-ia--web-push-pwa).
 - Consome `PessoaAtualizadaEvent` e `DepartamentoAtualizadoEvent` (`TarefasEventListener`) para manter consistência eventual.
 
 ### 5. `ms-notificacao` (Porta `8084` — Banco `db_notificacao`)
 - Gerencia a tabela `notificacao` (`destinatario_email`, `tarefa_id`, `mensagem`, `lida`, `tipo`, `data_criacao`).
 - **Consumidor RabbitMQ (`NotificacaoEventListener`):** escuta as filas `notificacao.tarefa-criada`, `notificacao.usuario-alocado`, `notificacao.lembrete-tarefa`, `notificacao.tarefa-vencida` e `notificacao.solicitada` (com **Dead Letter Exchange** `tarefas.dlx` → fila `notificacao.dlq`).
+- **Web Push (`WebPushService` + `PushController`):** guarda as inscrições dos aparelhos/PWAs por usuário (tabela `push_subscription`, migration `V3`) e envia push VAPID a cada nova notificação, com o total de não lidas no payload (`badge`). Inscrições expiradas (HTTP `404`/`410`) são removidas automaticamente. Sem as chaves `VAPID_*` o recurso fica desativado, sem afetar o restante.
 - **Envio de E-mails (`EmailService`):** envia e-mails via SMTP (`JavaMailSender`) quando `MAIL_USERNAME`/`MAIL_PASSWORD` estão configurados; caso contrário, registra apenas em log sem interromper a aplicação.
 - **Fluxos interativos:**
   - `POST /usuario/notificacao/{notifId}/responder-vencimento`: marca a notificação de prazo vencido como lida e alerta o administrador com a opção escolhida (`A` ou `B`).
@@ -200,6 +202,7 @@ Todas as funcionalidades originais foram preservadas e distribuídas entre os mi
 - **Pessoas (`ms-usuario`):** CRUD completo, vínculo com departamento, busca de horas por período, filtro por departamento, reordenação drag-and-drop e visão `/usuario/minhas-tarefas`.
 - **Tarefas (`ms-tarefas`):** CRUD completo, paginação e ordenação (`GET /tarefas/paginadas`), multi-alocação/desalocação com validação de mesmo departamento e bloqueio de tarefa vencida/finalizada, mensagens entre colaborador e admin, scheduler automático D-1 / vencidas e assistente de IA Claude.
 - **Notificações (`ms-notificacao`):** notificações em tempo real (in-app), envio de e-mail SMTP via eventos RabbitMQ, resposta de prazo vencido (`A`/`B`), solicitação e aprovação de conclusão antecipada.
+- **Alertas de vencimento com IA + PWA:** um dia antes do prazo, a IA gera o aviso, que chega por notificação in-app, e-mail e **push no Android** (com o app fechado), com contador de não lidas no ícone do app instalado.
 
 ---
 
@@ -264,6 +267,9 @@ Todas as rotas externas continuam unificadas pelo API Gateway (`http://localhost
 - `GET /notificacoes/conclusao-pendentes`
 - `PUT /notificacoes/ler/{id}`
 - `PUT /notificacoes/aprovar-conclusao/{id}`
+- `GET /notificacoes/push/public-key` — chave pública VAPID e flag `enabled`
+- `POST /notificacoes/push/subscribe` — registra o aparelho do usuário logado (`{ endpoint, keys: { p256dh, auth } }`)
+- `POST /notificacoes/push/unsubscribe` — remove o aparelho (`{ endpoint }`)
 
 ### Inteligência Artificial (`/ia` → `ms-tarefas`)
 - `POST /ia/gerar-descricao`
@@ -282,7 +288,53 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 1. **Assistente de mensagens contextual (`POST /usuario/tarefa/{id}/mensagem/ia`):** inclui título, descrição, prazo, departamento, status, histórico das últimas 5 trocas e equipe alocada.
 2. **Sugestão de prazo com complexidade (`POST /ia/sugerir-prazo`):** retorna `diasSugeridos`, `prazoSugerido`, `complexidade` e `justificativa` em JSON estruturado com `ObjectMapper` e fallback.
 3. **Geração automática de descrição (`POST /ia/gerar-descricao`):** gera descrição contextualizada pelo departamento com flag `gerado: true/false`.
-4. **Proteções:** rate limiting com Bucket4j no `ms-gateway` (`RATE_LIMIT_IA_RPM`), retentativas Resilience4j `Retry` no `AnthropicService` e métricas Micrometer (`ia.requests.total` e `ia.requests.fallback`).
+4. **Alerta de vencimento (D-1):** o `LembreteTarefaScheduler` pede ao `AnthropicService.gerarMensagemLembrete` um aviso de 1–2 frases (até ~220 caracteres) com dica prática do que priorizar; sem chave de API ou em falha, usa o texto padrão `⏰ Lembrete: a tarefa "..." vence amanhã!`.
+5. **Proteções:** rate limiting com Bucket4j no `ms-gateway` (`RATE_LIMIT_IA_RPM`), retentativas Resilience4j `Retry` no `AnthropicService` e métricas Micrometer (`ia.requests.total` e `ia.requests.fallback`).
+
+---
+
+## ⏰ Lembrete D-1 por IA + Web Push (PWA)
+
+Fluxo ponta a ponta de "falta 1 dia para a tarefa vencer":
+
+```
+ms-tarefas                         RabbitMQ                    ms-notificacao                    Android (PWA)
+LembreteTarefaScheduler  ──►  tarefas.exchange  ──►  NotificacaoEventListener  ──►  Notificacao (LEMBRETE_PRAZO)
+ (a cada 2h, D-1, 1x/prazo)    tarefa.lembrete         ├─► EmailService (SMTP)
+ + texto gerado pela IA                                └─► WebPushService ──► Push service ──► service worker
+                                                                                     (notificação + número no ícone)
+```
+
+1. **Detecção (`ms-tarefas`):** `findTarefasParaLembrete` busca tarefas não finalizadas com `prazo = amanhã` cujo `lembrete_d1_prazo` seja nulo ou diferente do prazo atual. Se o prazo for prorrogado, a tarefa volta a ser lembrada.
+2. **Texto (IA):** uma mensagem por tarefa via `AnthropicService.gerarMensagemLembrete`, reaproveitada para todos os colaboradores alocados (cai no responsável único legado quando não há alocações).
+3. **Evento:** `LembreteTarefaEvent` (`ms-common`) agora carrega o campo opcional `mensagem`; eventos antigos sem o campo continuam funcionando.
+4. **Notificação (`ms-notificacao`):** grava `Notificacao` com `tipo = LEMBRETE_PRAZO` (texto limitado a 255 caracteres), envia e-mail e chama `WebPushService.notificar`.
+5. **Push:** envia para cada aparelho inscrito do e-mail do usuário. O payload é `{ title, body, badge, tipo, tarefaId, url }`; `badge` é o total de notificações não lidas.
+6. **Front-end (PWA):** o service worker mostra a notificação e atualiza o contador do ícone (Badging API). Veja o README do front-end.
+
+### Configuração do Web Push
+
+1. Gere o par de chaves VAPID (uma vez): `npx web-push generate-vapid-keys`
+2. Defina no serviço `ms-notificacao` (Render ou `docker-compose`):
+
+| Variável | Descrição |
+|---|---|
+| `VAPID_PUBLIC_KEY` | Chave pública (também entregue ao navegador em `GET /notificacoes/push/public-key`) |
+| `VAPID_PRIVATE_KEY` | Chave privada — **segredo**, nunca commitar |
+| `VAPID_SUBJECT` | Opcional. Contato no formato `mailto:voce@dominio.com` (padrão: `mailto:$ADMIN_EMAIL`) |
+
+3. Para a IA gerar o texto, `ANTHROPIC_API_KEY` deve estar definida no `ms-tarefas`.
+4. Não troque as chaves VAPID depois que os usuários ativaram os alertas: as inscrições existentes deixam de funcionar e cada aparelho precisa tocar em "Ativar alertas" de novo.
+
+### Migrations novas
+
+- `ms-tarefas/V3__lembrete_d1_tarefa.sql`: coluna `tarefa.lembrete_d1_prazo`.
+- `ms-notificacao/V3__push_subscription.sql`: tabela `push_subscription` (índice único por `md5(endpoint)`).
+
+### Testes
+
+- `LembreteTarefaSchedulerTest` (`ms-tarefas`): publica um evento por colaborador com a mensagem da IA, grava o prazo lembrado e não faz nada sem RabbitMQ.
+- `NotificacaoEventListenerTest` (`ms-notificacao`): lembrete padrão e lembrete com mensagem da IA (`LEMBRETE_PRAZO`).
 
 ---
 
@@ -298,6 +350,7 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 | **Segurança** | Spring Security + OAuth2 Resource Server (Google JWK) no Gateway + propagação de headers via `ms-common` |
 | **Banco de Dados e Migrações** | PostgreSQL local (4 bancos isolados) / PostgreSQL gerenciado no Neon + Flyway Core + H2 (testes) |
 | **Cache, Docs e Observabilidade** | Caffeine, SpringDoc OpenAPI `1.7.0`, Actuator/Micrometer, SLF4J MDC (`X-Correlation-Id`) |
+| **Web Push** | `nl.martijndwars:web-push` `5.1.1` + BouncyCastle `1.70` (VAPID), Badging API / Service Worker no PWA |
 | **E-mail e IA** | `spring-boot-starter-mail` (SMTP), `java.net.http.HttpClient` + Resilience4j Retry `1.7.1` |
 | **Testes e Cobertura** | JUnit 5, Mockito, `MockMvc`, `WebTestClient`, Spring Security Test, JaCoCo `0.8.12` |
 | **Containers e CI** | Docker, Docker Compose, Kubernetes (`infra/k8s/`), GitHub Actions (`.github/workflows/ci.yml`) |
@@ -319,6 +372,8 @@ A integração com a API da Anthropic (`claude-sonnet-5`) reside no `ms-tarefas`
 | `RABBITMQ_HOST` / `RABBITMQ_PORT` / `RABBITMQ_USER` / `RABBITMQ_PASSWORD` / `RABBITMQ_VIRTUAL_HOST` / `RABBITMQ_SSL_ENABLED` | Domínios | Conexão AMQP; em produção, use host, porta, credenciais e vhost do provedor, sem colocar a URL completa em `RABBITMQ_HOST` | `localhost:5672` (`guest`/`guest`, vhost `/`, TLS desativado) |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | `ms-tarefas` | Chave e modelo Claude AI | `""` / `claude-sonnet-5` |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | `ms-notificacao` | Conta SMTP para envio de e-mails (opcional) | `""` |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | `ms-notificacao` | Par de chaves VAPID do Web Push (`npx web-push generate-vapid-keys`); sem elas o push fica desativado | `""` |
+| `VAPID_SUBJECT` | `ms-notificacao` | Contato VAPID (`mailto:...`) | `mailto:$ADMIN_EMAIL` |
 
 ---
 
@@ -369,6 +424,7 @@ O plano gratuito do CloudAMQP é compartilhado e destinado a testes, protótipos
 - `ADMIN_EMAIL` define o endereço administrativo usado pelo gateway e pelo serviço de notificações.
 - `ANTHROPIC_API_KEY` é usada pelo `ms-tarefas`; sem ela, as funções de IA não estarão disponíveis.
 - `MAIL_USERNAME` e `MAIL_PASSWORD` são opcionais e devem ser adicionadas manualmente ao ambiente de `ms-notificacao` se o envio de e-mail SMTP for habilitado.
+- `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY` (Web Push) são adicionadas manualmente ao `ms-notificacao`; no `render.yaml` já constam como `sync: false`. A chave privada é segredo.
 - Credenciais de banco, broker, SMTP e IA devem ser preenchidas diretamente no Render, nunca commitadas no Git.
 - Os serviços Render estão configurados no plano Free. Eles podem suspender o processamento após inatividade e demorar para responder à primeira requisição. Verifique os limites e condições atuais do [Render Free](https://render.com/docs/free).
 - Para verificar a implantação, consulte `/health` no gateway e em cada microserviço. A URL pública de cada serviço aparece no painel do Render; não fixe URLs efêmeras neste README.
@@ -398,6 +454,9 @@ Se os logs ainda terminarem em `Port scan timeout reached, no open ports detecte
 | `/admin/dashboard` responde `200` com totais zerados | O BFF do gateway usa fallback (valores `0`) quando um serviço não responde em 4 s | Consultar `/health` de cada microserviço; um `200` no dashboard não garante que todos estejam disponíveis |
 | Primeira requisição demora cerca de um minuto | Serviços do plano Free hibernam após inatividade | Aguardar e tentar novamente |
 | Console do navegador mostra `GmailAcrobatFteCoachmark is not defined` ou `showOneChild is not defined` | Erros de extensões do navegador (Gmail/Acrobat), sem relação com a aplicação | Ignorar ou testar em janela anônima sem extensões |
+| `GET /notificacoes/push/public-key` retorna `"enabled": false` e o front mostra que os alertas estão indisponíveis | `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` ausentes ou inválidas no `ms-notificacao` (o log mostra `[WebPush] ... push desativado`) | Gerar o par com `npx web-push generate-vapid-keys`, cadastrar no Render e reiniciar o serviço |
+| O lembrete aparece no sino do portal, mas não chega push no celular | Aparelho não inscrito (permissão negada ou "Ativar alertas" nunca tocado), inscrição expirada (removida após `404`/`410`) ou chaves VAPID trocadas | No portal, tocar em "Ativar alertas" de novo; conferir a permissão de notificações do site no Android |
+| O lembrete D-1 não foi gerado | Tarefa sem colaborador alocado/e-mail, já finalizada, `lembrete_d1_prazo` igual ao prazo (já lembrada) ou RabbitMQ indisponível no `ms-tarefas` | Conferir alocações da tarefa e os logs do `LembreteTarefaScheduler`; o texto cai no padrão se a IA estiver sem chave
 
 ---
 
@@ -465,14 +524,8 @@ gerenciamento-tarefas-back-end/
 ├── ms-gateway/                              # Spring Cloud Gateway, OAuth2 JWT, Bucket4j Rate Limit e BFF /admin/dashboard
 ├── ms-departamento/                         # Domínio de departamentos, cache Caffeine, Feign clients e Flyway
 ├── ms-usuario/                              # Domínio de pessoas, /usuario/minhas-tarefas, Feign clients e Flyway
-├── ms-tarefas/                              # Domínio de tarefas/alocações/mensagens, Scheduler, IA Anthropic e Flyway
-└── ms-notificacao/                          # Domínio de notificações, consumidores RabbitMQ (com DLQ), SMTP e Flyway
+├── ms-tarefas/                              # Domínio de tarefas/alocações/mensagens, Scheduler D-1 (com IA), IA Anthropic e Flyway
+└── ms-notificacao/                          # Domínio de notificações, consumidores RabbitMQ (com DLQ), SMTP, Web Push (VAPID) e Flyway
 ```
 
 [![My Skills](https://skillicons.dev/icons?i=java)](https://skillicons.dev)
-
-## Lembrete D-1 por IA + Web Push
-
-- `ms-tarefas` (`LembreteTarefaScheduler`) roda a cada 2h, busca tarefas que vencem amanhã e ainda não foram lembradas (`tarefa.lembrete_d1_prazo`), pede a mensagem ao `AnthropicService` (fallback para texto padrão sem `ANTHROPIC_API_KEY`) e publica `LembreteTarefaEvent` por colaborador.
-- `ms-notificacao` grava a notificação (`tipo = LEMBRETE_PRAZO`), envia e-mail e dispara **Web Push** para os aparelhos inscritos do usuário (`/notificacoes/push/*`). O payload leva o total de não lidas (`badge`), usado pelo PWA para o número no ícone.
-- Configuração no `ms-notificacao`: gere as chaves com `npx web-push generate-vapid-keys` e defina `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (e, opcionalmente, `VAPID_SUBJECT`, ex.: `mailto:voce@dominio.com`). Sem as chaves o push fica desativado e o restante continua funcionando.
